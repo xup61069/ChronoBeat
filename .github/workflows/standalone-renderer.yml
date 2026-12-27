@@ -37,6 +37,17 @@ jobs:
           if not exist build\smoke_mozuya.bmp exit /b 1
           if not exist build\smoke_hybrid.bmp exit /b 1
 
+      - name: Smoke render Timeline, Orbit, Bounce and Pendulum in 7/8
+        shell: cmd
+        env:
+          CHRONO_BEATS: '7'
+          CHRONO_UNIT: '8'
+        run: |
+          for %%s in (timeline orbit bounce pendulum) do (
+            build\render_test.exe %%s 601 0.625 120 build\smoke_%%s.bmp || exit /b 1
+            if not exist build\smoke_%%s.bmp exit /b 1
+          )
+
       - name: Upload smoke frames
         uses: actions/upload-artifact@v4
         with:

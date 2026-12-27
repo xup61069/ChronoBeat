@@ -253,6 +253,8 @@ struct Frame {
     RenderParams p;
     float invScale, px, radius, phase, progress, pulse;
     Vector hand, small, dial, start;
+    Vector moving;
+    int current;
     int downbeat, quadrant, steps, beats, lines, runCount;
     Run runs[12];
 };
@@ -312,7 +314,7 @@ inline void number(Frame &f, double value, int decimals, float x, float y, float
 }
 
 // The numerator and denominator each fit in two digits (32/64 maximum).
-inline void signature(Frame &f, int numerator, int denominator) {
+inline void signature(Frame &f, int numerator, int denominator, float x=42, float y=-27) {
     char text[6] = {};
     int i = 0;
     if (numerator >= 10)
@@ -322,7 +324,7 @@ inline void signature(Frame &f, int numerator, int denominator) {
     if (denominator >= 10)
         text[i++] = char('0' + denominator / 10);
     text[i] = char('0' + denominator % 10);
-    layout(f, text, 42, -27, 18, 2.4f, 39, true);
+    layout(f, text, x, y, 18, 2.4f, 39, true);
 }
 
 inline double snapBeat(double value) {
@@ -368,6 +370,37 @@ inline Frame prepare(const RenderParams &input) {
     f.steps = (int)floorf(clampf(p.subSteps, 1, 12) + .5f);
     f.beats = (int)bar;
     f.lines = f.steps * f.beats;
+    if (p.style) {
+        f.current = (int)index;
+        f.radius = 121 + 2*f.px;
+        if (p.style == 3) {
+            // Each impact coincides with a beat. The final jump returns to pad one.
+            double next = index + 1 == bar ? 0 : index + 1;
+            f.moving.x = float(-100 + (index + .5 + (next-index)*phase)*200/bar);
+            f.moving.y = float(20 - 4*phase*(1-phase)*(next == 0 ? 88 : 65));
+        } else if (p.style == 4) {
+            // An odd-length bar must not force the arm to reverse mid-swing.
+            double cycle = total - 2*floor(total*.5);
+            f.moving = direction(-.115*cos((cycle+phase)*3.14159265359));
+        }
+        if (p.showClockText || p.showQuadText) {
+            int unit = metered ? p.denominator : 4;
+            double value = p.showClockText ? index+1 : bars+p.barOffset+1;
+            if (p.style == 2) {
+                number(f, value, 0, 0, -32, 43, 5.2f, 70, true);
+                if (p.showLabels) signature(f, f.beats, unit, 0, 22);
+            } else {
+                float top = p.style == 1 ? -33.f : p.style == 3 ? 54.f : 78.f;
+                float spread = p.style == 4 ? 43.f : 78.f;
+                number(f, value, 0, 0, top-2, 21, 2.8f, 49, true);
+                if (p.showLabels) {
+                    signature(f, f.beats, unit, -spread, top);
+                    number(f, p.bpmNow, 0, spread, top, 17, 2.1f, 37, true);
+                }
+            }
+        }
+        return f;
+    }
     float r = 0;
     if (p.backdropMode == 1)
         r = p.backdropRadius;
@@ -474,6 +507,8 @@ CHRONO_HD float tickCoverage(float d, float delta, int lines, float start, float
     return capsuleCov(d * cosf(da), d * sinf(da), start, 0, end, 0, halfWidth, px);
 }
 
+#include "Styles.h"
+
 CHRONO_HD RGBA shadePixel(const Frame &f, float bx, float by, RGBA src) {
     const RenderParams &p = f.p;
     RGBA g = {};
@@ -487,7 +522,13 @@ CHRONO_HD RGBA shadePixel(const Frame &f, float bx, float by, RGBA src) {
     float d2 = x * x + y * y;
     if (p.backdropMode == 2)
         paint(g, p.baseColor, p.backdropOpacity);
-    if (d2 <= f.radius * f.radius) {
+    if (p.style) {
+        if (fabsf(x) < f.radius && fabsf(y) < f.radius) {
+            drawStyle(f, g, x, y);
+            if (f.runCount && fabsf(tx) < 100 + px)
+                paint(g, p.textColor, lettering(f, tx, y));
+        }
+    } else if (d2 <= f.radius * f.radius) {
         float d = sqrtf(d2), ax = fabsf(x), ay = fabsf(y);
         float major = fmaxf(ax, ay), minor = fminf(ax, ay);
         if (p.backdropMode == 1)

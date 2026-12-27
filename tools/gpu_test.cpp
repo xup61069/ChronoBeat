@@ -148,6 +148,16 @@ int main()
     odd.beatsPerMeasure = 32;
     odd.subSteps = 12;
     ok &= exercise(kernel, odd, "32/64", 523, 321, true);
+    const char *const styles[] = {"Timeline", "Orbit", "Bounce", "Pendulum"};
+    for (int i = 0; i < 4; ++i) {
+        auto p = makeClock();
+        p.style = i + 1;
+        p.beatsPerMeasure = 7;
+        p.denominator = 8;
+        p.backdropMode = 0;
+        ok &= exercise(kernel, p, styles[i], 1920, 1080, false);
+        ok &= exercise(kernel, p, styles[i], 523, 321, true);
+    }
     CUDA_CALL(cuModuleUnload(module));
     CUDA_CALL(cuCtxSetCurrent(nullptr));
     CUDA_CALL(cuDevicePrimaryCtxRelease(device));

@@ -38,6 +38,15 @@ static bool parseNumber(const char *str, double &value, double lo, double hi)
     return end != str && *end == 0 && value >= lo && value <= hi;
 }
 
+static int styleIndex(const char *name)
+{
+    if (!strcmp(name, "clock") || !strcmp(name, "mozuya") || !strcmp(name, "hybrid")) return 0;
+    static const char *const styles[] = {"timeline", "orbit", "bounce", "pendulum"};
+    for (int i = 0; i < 4; ++i)
+        if (!strcmp(name, styles[i])) return i + 1;
+    return -1;
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 2 && !strcmp(argv[1], "--test")) return tests::run() ? 0 : 1;
@@ -48,9 +57,11 @@ int main(int argc, char **argv)
         benchmark("clock", makeClock(), 3840, 2160);
         return 0;
     }
-    if (argc < 4 || argc > 7 || (strcmp(argv[1], "clock") &&
-        strcmp(argv[1], "mozuya") && strcmp(argv[1], "hybrid"))) {
-        fprintf(stderr, "usage: render_test --test | --bench | clock|mozuya|hybrid <size> <time> [bpm] [out.bmp] [bg]\n");
+    const int style = argc > 1 ? styleIndex(argv[1]) : -1;
+    if (argc < 4 || argc > 7 || style < 0) {
+        fprintf(stderr, "usage: render_test --test | --bench | "
+                        "clock|mozuya|hybrid|timeline|orbit|bounce|pendulum <size> <time> [bpm] [out.bmp] [bg]\n"
+                        "CHRONO_BEATS=1..32, CHRONO_UNIT=1,2,4,8,16,32,64 (defaults to 4/4)\n");
         return 1;
     }
     bool dial = !strcmp(argv[1], "mozuya");
@@ -59,6 +70,15 @@ int main(int argc, char **argv)
     const char *out = argc > 5 ? argv[5] : "test.bmp";
     const char *beatOffset = getenv("CHRONO_OFFSET");
     const char *precision = getenv("CHRONO_DECIMALS");
+    const char *beats = getenv("CHRONO_BEATS");
+    const char *unit = getenv("CHRONO_UNIT");
+    double numerator = 4, denominator = 4;
+    if ((beats && (!parseNumber(beats, numerator, 1, 32) || numerator != floor(numerator))) ||
+        (unit && (!parseNumber(unit, denominator, 1, 64) || denominator != floor(denominator) ||
+                  (int(denominator) & (int(denominator) - 1))))) {
+        fprintf(stderr, "Expected CHRONO_BEATS integer 1..32 and CHRONO_UNIT power of two 1..64\n");
+        return 1;
+    }
     if (!parseNumber(argv[2], pixels, 1, 16384) || floor(pixels) != pixels ||
         !parseNumber(argv[3], time, -1e7, 1e7) ||
         (argc > 4 && !parseNumber(argv[4], bpm, 0, 10000)) ||
@@ -75,7 +95,10 @@ int main(int argc, char **argv)
     p.pixelToLayer = 1;
     p.centerX = p.centerY = 0.5f;
     p.bpmNow = float(bpm);
-    p.beatPos = bpm * time / 60 + offset;
+    p.style = style;
+    p.beatsPerMeasure = float(numerator);
+    p.denominator = int(denominator);
+    p.beatPos = bpm * time / 60 * denominator / 4 + offset;
     p.beatDecimals = int(decimals);
     const auto frame = chrono::prepare(p);
     const chrono::RGBA source{float(bg), float(bg), float(bg), 1.0f};

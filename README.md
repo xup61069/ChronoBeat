@@ -10,6 +10,21 @@
 
 以上由 2.0 獨立算圖器輸出。舊版預設、示範專案和其餘預覽保留供參考。
 
+## 四種新樣式
+
+![7/8，100 BPM，兩個小節的實際渲染](previews/styles.gif)
+
+原生外掛在效果控制項下方的 **Style** 選擇樣式。預設 Clock and Dial 會保留原有時鐘與象限開關。上圖從左上到右下依序是下面四種模式。
+
+| 樣式 | 用途 |
+| --- | --- |
+| [Timeline](previews/timeline.png) | 逐拍填滿橫條，白色游標顯示精確位置，細分格數由 Sub-steps per Beat 控制。 |
+| [Orbit](previews/orbit.png) | 每拍一顆環形節點，外圈游標連續移動，內圈顯示小節進度。 |
+| [Bounce](previews/bounce.png) | 球在整拍落到對應踏板，最後一跳回到第一格，適合跟拍練習。 |
+| [Pendulum](previews/pendulum.png) | 擺錘在每拍到達左右端點，奇數拍換小節時方向不會重設。 |
+
+這四種樣式共用配色、位置、大小、反轉、Swing 與拍號。原生版可使用 MIDI Map。Clock Readouts 顯示當前拍號位置，改用 Quadrant Readouts 顯示小節編號。兩者都關閉可隱藏文字。Backdrop 設為 Off 可移除底板。HotFX 版在 Style 可直接選擇全部七種外觀。
+
 ## 選擇與安裝
 
 從 [GitHub Releases](https://github.com/xup61069/ChronoBeat/releases/latest) 下載並解壓縮 Windows 套件。外掛與單檔腳本在套件的 `dist/` 下，GitHub 自動產生的原始碼壓縮檔不含編譯成品。
@@ -158,11 +173,11 @@ Core i7-12700K 單執行緒測試包含每幀準備，預熱後取 5 幀中位�
 
 | 3840 × 2160 | v1 CUDA | v2 CUDA |
 | --- | ---: | ---: |
-| Clock | 8.535 ms | 0.371 ms |
-| Sound Sync | 3.786 ms | 0.362 ms |
-| Hybrid | 3.819 ms | 0.358 ms |
+| Clock | 8.535 ms | 0.356 ms |
+| Sound Sync | 3.786 ms | 0.347 ms |
+| Hybrid | 3.819 ms | 0.354 ms |
 
-Clock 單執行緒 4K 從 7561 ms 降至 248 ms。12 組 CPU／GPU 比對的最大通道誤差為 0.000184。這些測試未涵蓋 AE 實際載入、舊專案或完整輸出。
+Clock 單執行緒 4K 從 7561 ms 降至 217 ms。20 組 CPU／GPU 比對的最大通道誤差為 0.000184。這些測試未涵蓋 AE 實際載入、舊專案或完整輸出。
 
 ## 致謝
 

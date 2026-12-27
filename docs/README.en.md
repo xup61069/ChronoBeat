@@ -6,6 +6,10 @@
 | --- | --- | --- |
 | ![Clock](../previews/v2-clock.png) | ![Sound Sync](../previews/v2-mozuya.png) | ![Hybrid](../previews/v2-hybrid.png) |
 
+![Two bars of 7/8 at 100 BPM](../previews/styles.gif)
+
+**Style** — The four new looks above are Timeline, Orbit, Bounce and Pendulum in reading order. Use the Style popup at the bottom of the native effect or at the top of HotFX. Clock and Dial keeps the original switches. In the new looks enable Clock Readouts for the current beat, Quadrant Readouts alone for the bar number, or neither for a clean overlay.
+
 [Download the Windows archive](https://github.com/xup61069/ChronoBeat/releases/latest) and extract it.
 
 **Native plug-in** — Back up the previous version outside the plug-in folders. Install one copy of `dist/ChronoBeat.aex` under `Support Files/Plug-ins/ChronoBeat/` and restart AE when ready. Choose **Effect → Generate → ChronoBeat**. The match name and original parameter IDs remain stable. Test on a project copy as ticks, type, counters and HDR compositing have changed. Clock takes priority when both readouts are on. The bundled demo and presets are from v1.

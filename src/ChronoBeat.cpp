@@ -515,6 +515,8 @@ static PF_Err ParamsSetup(PF_InData *in_data, PF_OutData *out_data, PF_ParamDef 
     PF_ADD_FLOAT_SLIDERX("MIDI Bar Index", -1000000, 1000000, 0, 256, 0, 0, PF_ValueDisplayFlag_NONE, 0, P_MIDI_BAR);
     TOPIC_END(P_END_MIDI);
 
+    AEFX_CLR_STRUCT(def);
+    PF_ADD_POPUP("Style", 5, 1, "Clock and Dial|Timeline|Orbit|Bounce|Pendulum", P_STYLE);
     out_data->num_params = P_NUM_PARAMS;
     return PF_Err_NONE;
 }
@@ -592,6 +594,7 @@ static PF_Err PreRender(PF_InData *in, PF_OutData *out, PF_PreRenderExtra *extra
     p.beatDecimals = int(round(param.slider(P_BEAT_DECIMALS)));
     p.showLabels = param.enabled(P_SHOW_LABELS);
     p.showQuadText = param.enabled(P_SHOW_QUAD_TEXT);
+    p.style = int(chrono::clampf(float(param.popup(P_STYLE) - 1), 0, 4));
 
     // A generator can draw anywhere in the layer, even on empty input.
     // AE requests and world origins are in downsampled pixels.

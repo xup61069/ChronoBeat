@@ -65,7 +65,7 @@ int main()
     in.downsample_y = {1, 4};
     PF_OutData out{};
     assert(!ParamsSetup(&in, &out, nullptr, nullptr));
-    assert(added == 69 && out.num_params == 70);
+    assert(added == 70 && out.num_params == 71);
     Parameters p(&in);
     assert(fabs(p.animatedBeats(&out) - 2.5) < 1e-6);
     in.current_time = -1000;

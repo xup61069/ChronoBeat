@@ -102,7 +102,8 @@ enum ChronoParamID
     P_MIDI_ORIGIN,          // 67
     P_MIDI_BAR,             // 68
     P_END_MIDI,             // 69
-    P_NUM_PARAMS            // 70
+    P_STYLE,                // 70
+    P_NUM_PARAMS            // 71
 };
 
 // Parameter defaults (kept in one place so the preset script and the plug-in agree).

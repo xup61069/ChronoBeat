@@ -21,7 +21,7 @@ enum Controls {
     UNIT
 };
 static const HotFXParam controls[] = {
-    HotFXPopup("Style", "Clock|Sound Sync|Hybrid", 1),
+    HotFXPopup("Style", "Clock|Sound Sync|Hybrid|Timeline|Orbit|Bounce|Pendulum", 1),
     HotFXFloat("BPM", 128, 1, 999, 40, 220, 2),
     HotFXFloat("Beat Offset", 0, -9999, 9999, -4, 4, 3),
     HotFXFloat("Beats per Bar", 4, 1, 32),
@@ -91,6 +91,7 @@ HOTFX_EXPORT int hotfx_render2(const HotFXContext2 *ctx) {
         for (int q = 0; q < 4; ++q)
             p.qColors[q][i] = (q % 2 ? p.textColor[i] : p.accentColor[i]) * (q < 2 ? .85f : .55f);
     }
+    p.style = v[STYLE].i > 3 ? v[STYLE].i - 3 : 0;
     p.showTicks = p.showPulse = p.showHands = p.showTrail = v[STYLE].i != 2;
     p.ringOuter = p.longOuter = 100;
     p.ringWidth = 14;
@@ -106,7 +107,7 @@ HOTFX_EXPORT int hotfx_render2(const HotFXContext2 *ctx) {
     p.trailLength = 78;
     p.trailOpacity = .95f;
     p.trailFade = 1.7f;
-    p.showQuad = v[STYLE].i != 1;
+    p.showQuad = v[STYLE].i == 2 || v[STYLE].i == 3;
     p.quadRadius = 49;
     p.quadLineWidth = 1.8f;
     p.quadTickLen = 11;

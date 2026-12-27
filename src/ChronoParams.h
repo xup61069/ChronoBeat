@@ -25,6 +25,7 @@ struct RenderParams
     double totalOffset;         // notated beats before that origin
     float subSteps;             // substep lines per beat
 
+    int style;                  // 0 clock/dial, 1 timeline, 2 orbit, 3 bounce, 4 pendulum
     int reverse;
     float swing;                // time of the offbeat within one notated beat
 
