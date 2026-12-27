@@ -7,12 +7,12 @@
 #define CHRONO_DISPLAY_NAME  "ChronoBeat"
 #define CHRONO_MATCH_NAME    "ChronoBeat BPM Clock"
 #define CHRONO_CATEGORY      "Generate"
-#define CHRONO_DESCRIPTION   "節拍時鐘與 mozuya 同步表盤，支援變拍、MIDI 與 GPU 加速。"
+#define CHRONO_DESCRIPTION "GPU beat clock and mozuya sound sync dial."
 #define CHRONO_SUPPORT_URL   "https://github.com/xup61069/ChronoBeat"
 
 #define CHRONO_MAJOR_VERSION 2
 #define CHRONO_MINOR_VERSION 4
-#define CHRONO_BUG_VERSION   0
+#define CHRONO_BUG_VERSION   1
 #define CHRONO_STAGE_VERSION PF_Stage_RELEASE
 #define CHRONO_BUILD_VERSION 1
 

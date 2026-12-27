@@ -9,7 +9,15 @@ int unitChoice = 0, numerator = 0;
 bool mapped = false;
 int main()
 {
-    static_assert(PF_VERSION(2, 4, 0, PF_Stage_RELEASE, 1) == 1181185, "version");
+    static_assert(PF_VERSION(2, 4, 1, PF_Stage_RELEASE, 1) == 1183233, "version");
+    char buf[256];
+    assert(!strcmp(HostLabel(0, L"節奏", "Tempo", buf), "Tempo"));
+    for (UINT page : {950u, 936u}) {
+        wchar_t text[64];
+        auto value = HostLabel(page, L"節奏", "Tempo", buf);
+        assert(MultiByteToWideChar(page, MB_ERR_INVALID_CHARS, value, -1, text, 64));
+        assert(!wcscmp(text, L"節奏"));
+    }
     SPBasicSuite sp{};
     sp.AcquireSuite = [](const char *, int32, const void **p) -> SPErr {
         *p = &utils;

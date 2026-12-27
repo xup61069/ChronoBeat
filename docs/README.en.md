@@ -1,10 +1,10 @@
 # ChronoBeat 2.4
 
-[繁體中文](../README.md) · [Windows x64 installer](https://github.com/xup61069/ChronoBeat/releases/download/v2.4.0/ChronoBeat-2.4.0-Setup.exe)
+[繁體中文](../README.md) · [Windows x64 installer](https://github.com/xup61069/ChronoBeat/releases/download/v2.4.1/ChronoBeat-2.4.1-Setup.exe)
 
 Save your project and close AE. Run the unsigned installer from the official release, select After Effects 2026 and/or 2027, and click 安裝. Previous files are backed up under `%USERPROFILE%\ChronoBeat-Backups`. For manual installation copy `dist/ChronoBeat.aex` from the win64 ZIP to `Support Files/Plug-ins/ChronoBeat` and `dist/ChronoBeat.jsx` to `Support Files/Scripts/ScriptUI Panels`.
 
-Open **Effects → Generate → ChronoBeat** or **Window → ChronoBeat**. The controls are in Traditional Chinese. The first link above includes screenshots and build instructions. Existing projects retain effect and parameter IDs. Check expressions that refer to translated controls by display name.
+Open **Effects → Generate → ChronoBeat** or **Window → ChronoBeat**. The panel uses Traditional Chinese. Non-Chinese AE hosts use English native controls. The first link above includes screenshots and build instructions. Existing projects retain effect and parameter IDs. Check expressions that refer to translated controls by display name.
 
 | 樣式 | Style | Controls |
 | --- | --- | --- |

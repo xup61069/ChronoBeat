@@ -45,7 +45,7 @@ resource 'PiPL' (16000) {
 		},
 		/* [8] */
 		AE_Effect_Version {
-			1181185
+			1183233
 		},
 		/* [9] */
 		AE_Effect_Info_Flags {
