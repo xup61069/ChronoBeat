@@ -1,7 +1,7 @@
 // ChronoBeat - After Effects effect plug-in
 // Copyright (C) 2026 xup61069
 // SPDX-License-Identifier: GPL-3.0-or-later
-// GPU accelerated (CUDA via the AE GPU device suite) with a pixel-identical CPU fallback.
+// GPU accelerated (CUDA via the AE GPU device suite) with a shared CPU fallback.
 
 #include "ChronoBeat.h"
 
@@ -23,34 +23,16 @@
 #include "gpu/ChronoKernelImage.h"
 
 #include <windows.h>
-#include <share.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <stdarg.h>
 #include <math.h>
+#include <new>
+#include <memory>
+#include "AE_EffectSuites.h"
 
-// ---------------------------------------------------------------------------------------------
-// Logging (opt-in through the CHRONOBEAT_LOG environment variable)
-
-static void ChronoLog(const char *fmt, ...)
+static void Check(PF_Err err)
 {
-    char path[1024];
-    DWORD n = GetEnvironmentVariableA("CHRONOBEAT_LOG", path, sizeof(path));
-    if (n == 0 || n >= sizeof(path)) return;
-    FILE *f = _fsopen(path, "a", _SH_DENYNO);
-    if (f) {
-        char line[1024];
-        va_list ap;
-        va_start(ap, fmt);
-        vsnprintf(line, sizeof(line), fmt, ap);
-        va_end(ap);
-        fprintf(f, "%s\n", line);
-        fclose(f);
-    }
+    if (err) throw err;
 }
 
-// ---------------------------------------------------------------------------------------------
 // CUDA driver API (loaded dynamically so the plug-in has no link-time CUDA dependency)
 
 typedef int CUresult;
@@ -67,7 +49,6 @@ typedef CUresult (__stdcall *PFN_cuLaunchKernel)(CUfunction, unsigned int, unsig
                                                   unsigned int, CUstream, void **, void **);
 typedef CUresult (__stdcall *PFN_cuCtxPushCurrent)(CUcontext);
 typedef CUresult (__stdcall *PFN_cuCtxPopCurrent)(CUcontext *);
-typedef CUresult (__stdcall *PFN_cuGetErrorString)(CUresult, const char **);
 
 struct CudaDriver
 {
@@ -78,18 +59,13 @@ struct CudaDriver
     PFN_cuLaunchKernel cuLaunchKernel;
     PFN_cuCtxPushCurrent cuCtxPushCurrent;
     PFN_cuCtxPopCurrent cuCtxPopCurrent;
-    PFN_cuGetErrorString cuGetErrorString;
 };
 
 static CudaDriver LoadCudaDriver()
 {
-    CudaDriver d;
-    memset(&d, 0, sizeof(d));
-    HMODULE h = LoadLibraryW(L"nvcuda.dll");
-    if (!h) {
-        ChronoLog("cuda: LoadLibrary(nvcuda.dll) failed err=%lu", GetLastError());
-        return d;
-    }
+    CudaDriver d{};
+    HMODULE h = LoadLibraryExW(L"nvcuda.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!h) return d;
     d.cuModuleLoadDataEx = (PFN_cuModuleLoadDataEx)GetProcAddress(h, "cuModuleLoadDataEx");
     d.cuModuleGetFunction = (PFN_cuModuleGetFunction)GetProcAddress(h, "cuModuleGetFunction");
     d.cuModuleUnload = (PFN_cuModuleUnload)GetProcAddress(h, "cuModuleUnload");
@@ -98,9 +74,8 @@ static CudaDriver LoadCudaDriver()
     if (!d.cuCtxPushCurrent) d.cuCtxPushCurrent = (PFN_cuCtxPushCurrent)GetProcAddress(h, "cuCtxPushCurrent");
     d.cuCtxPopCurrent = (PFN_cuCtxPopCurrent)GetProcAddress(h, "cuCtxPopCurrent_v2");
     if (!d.cuCtxPopCurrent) d.cuCtxPopCurrent = (PFN_cuCtxPopCurrent)GetProcAddress(h, "cuCtxPopCurrent");
-    d.cuGetErrorString = (PFN_cuGetErrorString)GetProcAddress(h, "cuGetErrorString");
-    d.loaded = d.cuModuleLoadDataEx && d.cuModuleGetFunction && d.cuModuleUnload && d.cuLaunchKernel;
-    ChronoLog("cuda: driver loaded=%d", d.loaded ? 1 : 0);
+    d.loaded = d.cuModuleLoadDataEx && d.cuModuleGetFunction && d.cuModuleUnload &&
+               d.cuLaunchKernel && d.cuCtxPushCurrent && d.cuCtxPopCurrent;
     return d;
 }
 
@@ -110,12 +85,15 @@ static CudaDriver &Cuda()
     return drv;
 }
 
-static const char *CudaErrStr(CudaDriver &drv, CUresult r)
+struct CudaScope
 {
-    const char *s = NULL;
-    if (drv.cuGetErrorString && drv.cuGetErrorString(r, &s) == 0 && s) return s;
-    return "unknown CUDA error";
-}
+    bool active;
+    explicit CudaScope(CUcontext ctx) : active(ctx && Cuda().cuCtxPushCurrent(ctx) == 0) {}
+    ~CudaScope() {
+        CUcontext popped = nullptr;
+        if (active) Cuda().cuCtxPopCurrent(&popped);
+    }
+};
 
 struct CudaGpuData
 {
@@ -127,69 +105,108 @@ struct CudaGpuData
 // ---------------------------------------------------------------------------------------------
 // Parameter helpers
 
-static PF_Err ReadFloat(PF_InData *in_data, int id, float *out)
+// Consume values only after a successful checkout. Never keep a host-owned
+// reference after checkin, even when evaluating many samples of a BPM curve.
+class Parameters
 {
-    PF_Err err = PF_Err_NONE;
-    PF_ParamDef pd;
-    AEFX_CLR_STRUCT(pd);
-    ERR(PF_CHECKOUT_PARAM(in_data, id, in_data->current_time, in_data->time_step, in_data->time_scale, &pd));
-    *out = (float)pd.u.fs_d.value;
-    ERR(PF_CHECKIN_PARAM(in_data, &pd));
-    return PF_Err_NONE;
-}
+    PF_InData *host;
 
-static PF_Err ReadCheck(PF_InData *in_data, int id, int *out)
-{
-    PF_Err err = PF_Err_NONE;
-    PF_ParamDef pd;
-    AEFX_CLR_STRUCT(pd);
-    ERR(PF_CHECKOUT_PARAM(in_data, id, in_data->current_time, in_data->time_step, in_data->time_scale, &pd));
-    *out = pd.u.bd.value ? 1 : 0;
-    ERR(PF_CHECKIN_PARAM(in_data, &pd));
-    return PF_Err_NONE;
-}
-
-static PF_Err ReadPopup(PF_InData *in_data, int id, int *out)
-{
-    PF_Err err = PF_Err_NONE;
-    PF_ParamDef pd;
-    AEFX_CLR_STRUCT(pd);
-    ERR(PF_CHECKOUT_PARAM(in_data, id, in_data->current_time, in_data->time_step, in_data->time_scale, &pd));
-    *out = (int)pd.u.pd.value;
-    ERR(PF_CHECKIN_PARAM(in_data, &pd));
-    return PF_Err_NONE;
-}
-
-static PF_Err ReadColor(PF_InData *in_data, int id, float *rgb)
-{
-    PF_Err err = PF_Err_NONE;
-    PF_ParamDef pd;
-    AEFX_CLR_STRUCT(pd);
-    ERR(PF_CHECKOUT_PARAM(in_data, id, in_data->current_time, in_data->time_step, in_data->time_scale, &pd));
-    rgb[0] = (float)pd.u.cd.value.red / 255.0f;
-    rgb[1] = (float)pd.u.cd.value.green / 255.0f;
-    rgb[2] = (float)pd.u.cd.value.blue / 255.0f;
-    ERR(PF_CHECKIN_PARAM(in_data, &pd));
-    return PF_Err_NONE;
-}
-
-static double SampleBpmAt(PF_InData *in_data, double seconds)
-{
-    PF_ParamDef pd;
-    AEFX_CLR_STRUCT(pd);
-    A_long tt = (A_long)(seconds * (double)in_data->time_scale + 0.5);
-    if (tt < 0) tt = 0;
-    PF_Err e = PF_CHECKOUT_PARAM(in_data, P_BPM, tt, in_data->time_step, in_data->time_scale, &pd);
-    double v = 0.0;
-    if (!e) {
-        v = (double)pd.u.fs_d.value;
-        if (v < 0.0) v = 0.0;
-        PF_CHECKIN_PARAM(in_data, &pd);
+    template<class Extract>
+    auto read(int id, A_long tick, Extract extract) const
+    {
+        PF_ParamDef pd{};
+        Check(PF_CHECKOUT_PARAM(host, id, tick, host->time_step, host->time_scale, &pd));
+        const auto result = extract(pd);
+        Check(PF_CHECKIN_PARAM(host, &pd));
+        return result;
     }
-    return v;
-}
 
-// ---------------------------------------------------------------------------------------------
+    double bpm(A_long tick) const
+    {
+        return read(P_BPM, tick, [](const PF_ParamDef &p) { return double(p.u.fs_d.value); });
+    }
+
+    // Symmetric Gauss-Legendre quadrature inside each key interval. Interior
+    // points avoid sampling the next value at a Hold key. Round ties as a
+    // pair so a linear ramp stays exact at the host's tick precision.
+    double interval(A_long a, A_long b) const
+    {
+        constexpr double nodes[] = {0.1834346425, 0.5255324099, 0.7966664774, 0.9602898565};
+        constexpr double weights[] = {0.3626837834, 0.3137066459, 0.2223810345, 0.1012285363};
+        const double width = double(b) - a;
+        if (width <= 1) return width * bpm(a);
+        double sum = 0;
+        for (int i = 0; i < 4; ++i) {
+            const A_long delta = (A_long)fmax(1.0, round(width * (1.0 - nodes[i]) * 0.5));
+            sum += weights[i] * (bpm(a + delta) + bpm(b - delta));
+        }
+        return sum * width * 0.5;
+    }
+
+public:
+    explicit Parameters(PF_InData *in) : host(in) {}
+
+    float slider(int id) const {
+        return read(id, host->current_time, [](const PF_ParamDef &p) { return float(p.u.fs_d.value); });
+    }
+    float percent(int id) const { return slider(id) / 100.0f; }
+    int enabled(int id) const {
+        return read(id, host->current_time, [](const PF_ParamDef &p) { return p.u.bd.value ? 1 : 0; });
+    }
+    int popup(int id) const {
+        return read(id, host->current_time, [](const PF_ParamDef &p) { return int(p.u.pd.value); });
+    }
+    void color(int id, float *rgb) const {
+        const auto c = read(id, host->current_time, [](const PF_ParamDef &p) { return p.u.cd.value; });
+        rgb[0] = c.red / 255.0f;
+        rgb[1] = c.green / 255.0f;
+        rgb[2] = c.blue / 255.0f;
+    }
+
+    double animatedBeats(PF_OutData *out) const
+    {
+        const A_long tick = host->current_time;
+        if (!tick) return 0;
+        const A_long start = tick < 0 ? tick : 0;
+        const A_long end = tick < 0 ? 0 : tick;
+        const double scale = host->time_scale;
+        AEFX_SuiteScoper<PF_ParamUtilsSuite3> utils(host, kPFParamUtilsSuite, kPFParamUtilsSuiteVersion3, out);
+        PF_KeyIndex count = 0;
+        Check(utils->PF_GetKeyframeCount(host->effect_ref, P_BPM, &count));
+        double total = 0;
+        if (count > 0 && count <= 1024) {
+            A_long a = start;
+            for (PF_KeyIndex i = 0; i < count; ++i) {
+                if (!(i % 32)) Check(PF_ABORT(host));
+                A_long time = 0;
+                A_u_long rate = 0;
+                Check(utils->PF_KeyIndexToTime(host->effect_ref, P_BPM, i, &time, &rate));
+                if (!rate) throw PF_Err(PF_Err_BAD_CALLBACK_PARAM);
+                const double key = round(time * scale / rate);
+                if (key >= end) break;
+                if (key <= a) continue;
+                total += interval(a, (A_long)key);
+                a = (A_long)key;
+            }
+            total += interval(a, end);
+        } else {
+            // Expressions without keys and dense baked curves: bounded midpoint
+            // sampling, including fractional frames and reversed layer time.
+            double step = fabs(double(host->local_time_step));
+            if (step < 1) step = fmax(1.0, scale / 30);
+            const double width = double(end) - start;
+            step = fmax(step, width / 8192);
+            for (int i = 0; i * step < width; ++i) {
+                if (!(i % 128)) Check(PF_ABORT(host));
+                const double a = start + i * step;
+                const double b = fmin(double(end), a + step);
+                total += (b - a) * bpm((A_long)floor((a + b) * 0.5));
+            }
+        }
+        return total / ((tick < 0 ? -60.0 : 60.0) * scale);
+    }
+};
+
 // Global setup / parameters
 
 static PF_Err About(PF_InData *in_data, PF_OutData *out_data, PF_ParamDef *params[], PF_LayerDef *output)
@@ -209,7 +226,6 @@ static PF_Err GlobalSetup(PF_InData *in_dataP, PF_OutData *out_data, PF_ParamDef
                            PF_OutFlag2_SUPPORTS_THREADED_RENDERING |
                            PF_OutFlag2_SUPPORTS_GPU_RENDER_F32 |
                            PF_OutFlag2_AUTOMATIC_WIDE_TIME_INPUT;
-    ChronoLog("GlobalSetup");
     return PF_Err_NONE;
 }
 
@@ -399,6 +415,13 @@ static PF_Err ParamsSetup(PF_InData *in_data, PF_OutData *out_data, PF_ParamDef 
 
     TOPIC_END(P_END_LAYOUT);
 
+    // Keep the first 60 disk IDs and indices stable for saved projects.
+    AEFX_CLR_STRUCT(def);
+    PF_ADD_CHECKBOX("Reverse", "", FALSE, 0, P_REVERSE);
+
+    AEFX_CLR_STRUCT(def);
+    PF_ADD_FLOAT_SLIDERX("Swing", 50.0, 75.0, 50.0, 75.0, 50.0, 1, PF_ValueDisplayFlag_PERCENT, 0, P_SWING);
+
     out_data->num_params = P_NUM_PARAMS;
     return PF_Err_NONE;
 }
@@ -406,369 +429,290 @@ static PF_Err ParamsSetup(PF_InData *in_data, PF_OutData *out_data, PF_ParamDef 
 // ---------------------------------------------------------------------------------------------
 // PreRender
 
-struct PreRenderData
-{
-    RenderParams P;
-};
-
 static void DisposePreRenderData(void *pv)
 {
-    if (pv) free(pv);
+    delete static_cast<RenderParams *>(pv);
 }
 
-static PF_Err PreRender(PF_InData *in_data, PF_OutData *out_data, PF_PreRenderExtra *extraP)
+static float PixelStep(PF_RationalScale scale)
 {
-    PF_Err err = PF_Err_NONE;
-    PF_RenderRequest req = extraP->input->output_request;
+    return scale.num > 0 && scale.den > 0 ? float(scale.den) / scale.num : 1.0f;
+}
 
-    PreRenderData *info = (PreRenderData *)malloc(sizeof(PreRenderData));
-    if (!info) return PF_Err_OUT_OF_MEMORY;
-    memset(info, 0, sizeof(PreRenderData));
-    RenderParams &P = info->P;
+static PF_Err PreRender(PF_InData *in, PF_OutData *out, PF_PreRenderExtra *extra)
+{
+    if (!in->time_scale) return PF_Err_BAD_CALLBACK_PARAM;
+    Parameters param(in);
+    std::unique_ptr<RenderParams> data(new RenderParams{});
+    auto &p = *data;
+    p.layerW = float(in->width);
+    p.layerH = float(in->height);
+    p.pixelToLayer = PixelStep(in->downsample_x);
+    p.pixelToLayerY = PixelStep(in->downsample_y);
+    p.centerX = param.percent(P_CENTER_X);
+    p.centerY = param.percent(P_CENTER_Y);
+    p.scale = param.percent(P_SIZE);
+    p.opacity = param.percent(P_OPACITY);
+    p.overSource = param.enabled(P_OVER_SOURCE);
 
-    P.layerW = (float)in_data->width; P.layerH = (float)in_data->height;
-    if (P.layerW < 1.0f) P.layerW = 1.0f;
-    if (P.layerH < 1.0f) P.layerH = 1.0f;
-    if (in_data->downsample_x.num > 0 && in_data->downsample_x.den > 0)
-        P.pixelToLayer = (float)in_data->downsample_x.den / (float)in_data->downsample_x.num;
-    else
-        P.pixelToLayer = 1.0f;
+    p.bpmNow = param.slider(P_BPM);
+    p.beatPos = param.slider(P_BEAT_OFFSET);
+    p.beatPos += param.enabled(P_ANIMATED) ? param.animatedBeats(out)
+        : double(p.bpmNow) * in->current_time / (60.0 * in->time_scale);
+    p.beatsPerMeasure = param.slider(P_BEATS);
+    p.beatLevel = param.slider(P_BEATLEVEL);
+    p.reverse = param.enabled(P_REVERSE);
+    p.swing = param.percent(P_SWING);
 
-    float f1 = 0.0f, f2 = 0.0f, f3 = 0.0f;
-    int i1 = 0, i2 = 0, i3 = 0, i4 = 0, i5 = 0, i6 = 0, i7 = 0, i8 = 0;
+    p.backdropMode = param.popup(P_BACKDROP_MODE) - 1;
+    p.backdropRadius = param.slider(P_BACKDROP_RADIUS);
+    p.backdropOpacity = param.percent(P_BACKDROP_OPACITY);
+    param.color(P_BASE_COLOR, p.baseColor);
+    param.color(P_CONTRAST_COLOR, p.contrastColor);
+    param.color(P_ACCENT_COLOR, p.accentColor);
+    param.color(P_TEXT_COLOR, p.textColor);
 
-    // ---- Tempo ----
-    ERR(ReadFloat(in_data, P_BPM, &f1));                 // bpm at current time
-    ERR(ReadFloat(in_data, P_BEATS, &f2));
-    ERR(ReadFloat(in_data, P_BEATLEVEL, &f3));
-    ERR(ReadCheck(in_data, P_ANIMATED, &i1));
-    ERR(ReadFloat(in_data, P_BEAT_OFFSET, &P.beatPos));  // temporarily holds offset
+    p.showTicks = param.enabled(P_SHOW_TICKS);
+    p.subSteps = param.slider(P_SUBSTEPS);
+    p.showPulse = param.enabled(P_SHOW_PULSE);
+    p.ringOuter = param.slider(P_RING_OUTER);
+    p.ringWidth = param.slider(P_RING_WIDTH);
+    p.ringFeather = param.slider(P_RING_FEATHER);
+    p.pulseFadePower = param.slider(P_RING_FADE);
+    p.ringBaseOpacity = param.percent(P_RING_BASE);
+    p.showHands = param.enabled(P_SHOW_HANDS);
+    p.longInner = param.slider(P_LONG_INNER);
+    p.longWidth = param.slider(P_LONG_WIDTH);
+    p.longOuter = p.ringOuter;
+    p.shortInner = param.slider(P_SHORT_INNER);
+    p.shortOuter = param.slider(P_SHORT_OUTER);
+    p.shortWidth = param.slider(P_SHORT_WIDTH);
+    p.shortTaper = param.percent(P_SHORT_TAPER);
+    p.showTrail = param.enabled(P_SHOW_TRAIL);
+    p.trailLength = param.slider(P_TRAIL_LENGTH);
+    p.trailOpacity = param.percent(P_TRAIL_OPACITY);
+    p.trailFade = 1.7f;
 
-    double bpmNow = f1;
-    double t = (double)in_data->current_time / (double)in_data->time_scale;
-    double bp = 0.0;
-    if (i1) {
-        double frameStep = (double)in_data->local_time_step / (double)in_data->time_scale;
-        if (frameStep <= 0.0) frameStep = 1.0 / 30.0;
-        double step = frameStep;
-        const int kMaxSamples = 6000;
-        if (t / step > (double)kMaxSamples) step = t / (double)kMaxSamples;
-        double tt = 0.0;
-        while (tt < t - 1e-9) {
-            double t1 = tt + step;
-            if (t1 > t) t1 = t;
-            double mid = 0.5 * (tt + t1);
-            bp += SampleBpmAt(in_data, mid) * (t1 - tt) / 60.0;
-            tt = t1;
-        }
-    } else {
-        bp = bpmNow * t / 60.0;
+    p.showQuad = param.enabled(P_SHOW_QUAD);
+    p.quadRadius = param.slider(P_QUAD_RADIUS);
+    p.quadLineWidth = param.slider(P_QUAD_LINE);
+    p.quadWedgeOpacity = param.percent(P_QUAD_WEDGE_OPACITY);
+    p.quadHandWidth = param.slider(P_QUAD_HAND);
+    p.quadTickLen = fmaxf(2, p.quadRadius * 0.24f);
+    for (int i = 0; i < 4; ++i) param.color(P_Q1_COLOR + i, p.qColors[i]);
+    p.showClockText = param.enabled(P_SHOW_CLOCK_TEXT);
+    p.beatDecimals = int(round(param.slider(P_BEAT_DECIMALS)));
+    p.showLabels = param.enabled(P_SHOW_LABELS);
+    p.showQuadText = param.enabled(P_SHOW_QUAD_TEXT);
+
+    // A generator can draw anywhere in the layer, even on empty input.
+    // AE requests and world origins are in downsampled pixels.
+    const auto &req = extra->input->output_request;
+    auto &result = *extra->output;
+    PF_LRect bounds{0, 0, A_long(ceil(p.layerW / p.pixelToLayer)), A_long(ceil(p.layerH / p.pixelToLayerY))};
+    PF_LRect roi = req.rect;
+    if (roi.left < 0) roi.left = 0;
+    if (roi.top < 0) roi.top = 0;
+    if (roi.right > bounds.right) roi.right = bounds.right;
+    if (roi.bottom > bounds.bottom) roi.bottom = bounds.bottom;
+    result.max_result_rect = bounds;
+    result.result_rect = IsEmptyRect(&roi) ? PF_LRect{} : roi;
+    if (p.overSource) {
+        PF_CheckoutResult src{};
+        Check(extra->cb->checkout_layer(in->effect_ref, P_INPUT, P_INPUT, &req,
+                                        in->current_time, in->time_step, in->time_scale, &src));
+        UnionLRect(&src.max_result_rect, &result.max_result_rect);
+        UnionLRect(&src.result_rect, &result.result_rect);
     }
-    bp += (double)P.beatPos;
-    P.beatPos = (float)bp;
-    P.bpmNow = (float)bpmNow;
-    P.beatsPerMeasure = f2 < 1.0f ? 1.0f : (f2 > 16.0f ? 16.0f : f2);
-    P.beatLevel = f3 < 1.0f ? 1.0f : (f3 > 16.0f ? 16.0f : f3);
-
-    // ---- Backdrop & Colors ----
-    ERR(ReadPopup(in_data, P_BACKDROP_MODE, &i1));
-    P.backdropMode = i1 - 1; if (P.backdropMode < 0) P.backdropMode = 0; if (P.backdropMode > 2) P.backdropMode = 2;
-    ERR(ReadFloat(in_data, P_BACKDROP_RADIUS, &P.backdropRadius));
-    ERR(ReadFloat(in_data, P_BACKDROP_OPACITY, &f1)); P.backdropOpacity = f1 / 100.0f;
-    ERR(ReadColor(in_data, P_BASE_COLOR, P.baseColor));
-    ERR(ReadColor(in_data, P_CONTRAST_COLOR, P.contrastColor));
-    ERR(ReadColor(in_data, P_ACCENT_COLOR, P.accentColor));
-    ERR(ReadColor(in_data, P_TEXT_COLOR, P.textColor));
-
-    // ---- Clock ----
-    ERR(ReadCheck(in_data, P_SHOW_TICKS, &P.showTicks));
-    ERR(ReadFloat(in_data, P_SUBSTEPS, &P.subSteps));
-    ERR(ReadCheck(in_data, P_SHOW_PULSE, &P.showPulse));
-    ERR(ReadFloat(in_data, P_RING_OUTER, &P.ringOuter));
-    ERR(ReadFloat(in_data, P_RING_WIDTH, &P.ringWidth));
-    ERR(ReadFloat(in_data, P_RING_FEATHER, &P.ringFeather));
-    ERR(ReadFloat(in_data, P_RING_FADE, &P.pulseFadePower));
-    ERR(ReadFloat(in_data, P_RING_BASE, &f1)); P.ringBaseOpacity = f1 / 100.0f;
-    ERR(ReadCheck(in_data, P_SHOW_HANDS, &P.showHands));
-    ERR(ReadFloat(in_data, P_LONG_INNER, &P.longInner));
-    ERR(ReadFloat(in_data, P_LONG_WIDTH, &P.longWidth));
-    P.longOuter = P.ringOuter;
-    ERR(ReadFloat(in_data, P_SHORT_INNER, &P.shortInner));
-    ERR(ReadFloat(in_data, P_SHORT_OUTER, &P.shortOuter));
-    ERR(ReadFloat(in_data, P_SHORT_WIDTH, &P.shortWidth));
-    ERR(ReadFloat(in_data, P_SHORT_TAPER, &f1)); P.shortTaper = f1 / 100.0f;
-    ERR(ReadCheck(in_data, P_SHOW_TRAIL, &P.showTrail));
-    ERR(ReadFloat(in_data, P_TRAIL_LENGTH, &P.trailLength));
-    ERR(ReadFloat(in_data, P_TRAIL_OPACITY, &f1)); P.trailOpacity = f1 / 100.0f;
-    P.trailFade = 1.7f;
-
-    // ---- Quadrant dial ----
-    ERR(ReadCheck(in_data, P_SHOW_QUAD, &P.showQuad));
-    ERR(ReadFloat(in_data, P_QUAD_RADIUS, &P.quadRadius));
-    ERR(ReadFloat(in_data, P_QUAD_LINE, &P.quadLineWidth));
-    ERR(ReadFloat(in_data, P_QUAD_WEDGE_OPACITY, &f1)); P.quadWedgeOpacity = f1 / 100.0f;
-    ERR(ReadFloat(in_data, P_QUAD_HAND, &P.quadHandWidth));
-    P.quadTickLen = P.quadRadius * 0.24f;
-    if (P.quadTickLen < 2.0f) P.quadTickLen = 2.0f;
-    ERR(ReadColor(in_data, P_Q1_COLOR, P.qColors[0]));
-    ERR(ReadColor(in_data, P_Q2_COLOR, P.qColors[1]));
-    ERR(ReadColor(in_data, P_Q3_COLOR, P.qColors[2]));
-    ERR(ReadColor(in_data, P_Q4_COLOR, P.qColors[3]));
-
-    // ---- Readouts ----
-    ERR(ReadCheck(in_data, P_SHOW_CLOCK_TEXT, &P.showClockText));
-    ERR(ReadFloat(in_data, P_BEAT_DECIMALS, &f1));
-    P.beatDecimals = (int)floor(f1 + 0.5f);
-    if (P.beatDecimals < 0) P.beatDecimals = 0;
-    if (P.beatDecimals > 4) P.beatDecimals = 4;
-    ERR(ReadCheck(in_data, P_SHOW_LABELS, &P.showLabels));
-    ERR(ReadCheck(in_data, P_SHOW_QUAD_TEXT, &P.showQuadText));
-
-    // ---- Layout ----
-    ERR(ReadFloat(in_data, P_CENTER_X, &f1)); P.centerX = f1 / 100.0f;
-    ERR(ReadFloat(in_data, P_CENTER_Y, &f2)); P.centerY = f2 / 100.0f;
-    ERR(ReadFloat(in_data, P_SIZE, &f3)); P.scale = f3 / 100.0f;
-    ERR(ReadFloat(in_data, P_OPACITY, &f1)); P.opacity = f1 / 100.0f;
-    ERR(ReadCheck(in_data, P_OVER_SOURCE, &P.overSource));
-
-    (void)i2; (void)i3; (void)i4; (void)i5; (void)i6; (void)i7; (void)i8;
-
-    if (err) { free(info); return err; }
-
-    extraP->output->flags |= PF_RenderOutputFlag_GPU_RENDER_POSSIBLE;
-
-    PF_CheckoutResult in_result;
-    ERR(extraP->cb->checkout_layer(in_data->effect_ref, P_INPUT, P_INPUT, &req,
-                                   in_data->current_time, in_data->time_step, in_data->time_scale, &in_result));
-    if (err) { free(info); return err; }
-    UnionLRect(&in_result.result_rect, &extraP->output->result_rect);
-    UnionLRect(&in_result.max_result_rect, &extraP->output->max_result_rect);
-
-    extraP->output->pre_render_data = info;
-    extraP->output->delete_pre_render_data_func = DisposePreRenderData;
+    // Advertise capability before AE chooses a device. GPUDeviceSetup
+    // separately accepts only CUDA devices that loaded the kernel.
+    result.flags |= PF_RenderOutputFlag_GPU_RENDER_POSSIBLE;
+    result.pre_render_data = data.release();
+    result.delete_pre_render_data_func = DisposePreRenderData;
     return PF_Err_NONE;
 }
 
-// ---------------------------------------------------------------------------------------------
-// CPU rendering
-
-static PF_Err RenderWorldCPU(PF_InData *in_data, PF_OutData *out_data, PF_EffectWorld *input, PF_EffectWorld *output, PreRenderData *info)
+struct RenderJob
 {
-    PF_Err err = PF_Err_NONE;
-    AEFX_SuiteScoper<PF_WorldSuite2> worldSuite = AEFX_SuiteScoper<PF_WorldSuite2>(in_data, kPFWorldSuite, kPFWorldSuiteVersion2, out_data);
-    PF_PixelFormat fmt = PF_PixelFormat_INVALID;
-    ERR(worldSuite->PF_GetPixelFormat(output, &fmt));
+    PF_InData *host;
+    PF_EffectWorld *src, *dst;
+    int dx, dy;
+    chrono::Frame frame;
+};
 
-    RenderParams P = info->P;
-    P.originX = (float)output->origin_x;
-    P.originY = (float)output->origin_y;
-
-    int w = output->width, h = output->height;
-    bool hasInput = input != NULL;
-    int iw = hasInput ? input->width : 0, ih = hasInput ? input->height : 0;
-
-    for (int y = 0; y < h; y++) {
-        const unsigned char *srow = hasInput ? (const unsigned char *)input->data + (size_t)y * input->rowbytes : NULL;
-        unsigned char *drow = (unsigned char *)output->data + (size_t)y * output->rowbytes;
-        bool rowOk = hasInput && y < ih;
-        for (int x = 0; x < w; x++) {
-            chrono::RGBA src; src.r = src.g = src.b = src.a = 0.0f;
-            bool srcOk = rowOk && x < iw;
-            if (fmt == PF_PixelFormat_ARGB128) {
-                if (srcOk) {
-                    const PF_PixelFloat *sp = (const PF_PixelFloat *)srow + x;
-                    src.r = sp->red; src.g = sp->green; src.b = sp->blue; src.a = sp->alpha;
-                }
-                chrono::RGBA o = chrono::shadePixel(P, (float)x, (float)y, src);
-                PF_PixelFloat *dp = (PF_PixelFloat *)drow + x;
-                dp->red = o.r; dp->green = o.g; dp->blue = o.b; dp->alpha = o.a;
-            } else if (fmt == PF_PixelFormat_ARGB64) {
-                if (srcOk) {
-                    const PF_Pixel16 *sp = (const PF_Pixel16 *)srow + x;
-                    const float inv = 1.0f / 32768.0f;
-                    src.r = sp->red * inv; src.g = sp->green * inv; src.b = sp->blue * inv; src.a = sp->alpha * inv;
-                }
-                chrono::RGBA o = chrono::shadePixel(P, (float)x, (float)y, src);
-                PF_Pixel16 *dp = (PF_Pixel16 *)drow + x;
-                dp->red = (A_u_short)(chrono::clampf(o.r, 0.0f, 1.0f) * 32768.0f + 0.5f);
-                dp->green = (A_u_short)(chrono::clampf(o.g, 0.0f, 1.0f) * 32768.0f + 0.5f);
-                dp->blue = (A_u_short)(chrono::clampf(o.b, 0.0f, 1.0f) * 32768.0f + 0.5f);
-                dp->alpha = (A_u_short)(chrono::clampf(o.a, 0.0f, 1.0f) * 32768.0f + 0.5f);
-            } else if (fmt == PF_PixelFormat_ARGB32) {
-                if (srcOk) {
-                    const PF_Pixel8 *sp = (const PF_Pixel8 *)srow + x;
-                    const float inv = 1.0f / 255.0f;
-                    src.r = sp->red * inv; src.g = sp->green * inv; src.b = sp->blue * inv; src.a = sp->alpha * inv;
-                }
-                chrono::RGBA o = chrono::shadePixel(P, (float)x, (float)y, src);
-                PF_Pixel8 *dp = (PF_Pixel8 *)drow + x;
-                dp->red = (A_u_char)(chrono::clampf(o.r, 0.0f, 1.0f) * 255.0f + 0.5f);
-                dp->green = (A_u_char)(chrono::clampf(o.g, 0.0f, 1.0f) * 255.0f + 0.5f);
-                dp->blue = (A_u_char)(chrono::clampf(o.b, 0.0f, 1.0f) * 255.0f + 0.5f);
-                dp->alpha = (A_u_char)(chrono::clampf(o.a, 0.0f, 1.0f) * 255.0f + 0.5f);
-            } else {
-                return PF_Err_BAD_CALLBACK_PARAM;
-            }
+// Dispatch per buffer, not per pixel. The generic iterator shares AE's worker
+// pool across concurrent frames and supports cancellation on the main worker.
+template<class Pixel, int Max>
+static PF_Err RenderRow(void *ref, A_long thread, A_long y, A_long)
+{
+    const auto &job = *static_cast<const RenderJob *>(ref);
+    if (thread == 0) {
+        const auto err = PF_ABORT(job.host);
+        if (err) return err;
+    }
+    const auto src = job.src;
+    const auto dst = job.dst;
+    auto d = reinterpret_cast<Pixel *>(reinterpret_cast<char *>(dst->data) + ptrdiff_t(y) * dst->rowbytes);
+    const int sy = y + job.dy;
+    const Pixel *s = nullptr;
+    if (src && src->data && sy >= 0 && sy < src->height)
+        s = reinterpret_cast<const Pixel *>(reinterpret_cast<const char *>(src->data) + ptrdiff_t(sy) * src->rowbytes);
+    constexpr float inv = 1.0f / Max;
+    auto encode = [](float v) {
+        return Max == 1 ? v : chrono::clampf(v, 0, 1) * Max + 0.5f;
+    };
+    using Channel = decltype(d->red);
+    for (int x = 0; x < dst->width; ++x) {
+        const int sx = x + job.dx;
+        chrono::RGBA color{};
+        if (s && sx >= 0 && sx < src->width) {
+            auto &v = s[sx];
+            color = {v.red * inv, v.green * inv, v.blue * inv, v.alpha * inv};
         }
+        const auto o = chrono::shadePixel(job.frame, float(x), float(y), color);
+        d[x].red = Channel(encode(o.r));
+        d[x].green = Channel(encode(o.g));
+        d[x].blue = Channel(encode(o.b));
+        d[x].alpha = Channel(encode(o.a));
     }
     return PF_Err_NONE;
 }
 
-// ---------------------------------------------------------------------------------------------
+static PF_Err RenderWorldCPU(RenderJob &job, PF_OutData *out, PF_PixelFormat fmt)
+{
+    if (!job.dst->data) return PF_Err_BAD_CALLBACK_PARAM;
+    AEFX_SuiteScoper<PF_Iterate8Suite2> iter(job.host, kPFIterate8Suite, kPFIterate8SuiteVersion2, out);
+    auto row = RenderRow<PF_PixelFloat, 1>;
+    switch (fmt) {
+        case PF_PixelFormat_ARGB128: break;
+        case PF_PixelFormat_ARGB64: row = RenderRow<PF_Pixel16, 32768>; break;
+        case PF_PixelFormat_ARGB32: row = RenderRow<PF_Pixel8, 255>; break;
+        default: return PF_Err_BAD_CALLBACK_PARAM;
+    }
+    return iter->iterate_generic(job.dst->height, &job, row);
+}
+
 // GPU setup / render
 
-static PF_Err GPUDeviceSetup(PF_InData *in_data, PF_OutData *out_data, PF_GPUDeviceSetupExtra *extraP)
+static PF_Err GPUDeviceSetup(PF_InData *in, PF_OutData *out, PF_GPUDeviceSetupExtra *extra)
 {
-    PF_Err err = PF_Err_NONE;
-    PF_GPU_Framework fw = extraP->input->what_gpu;
-    ChronoLog("GPUDeviceSetup what_gpu=%d device_index=%lu", (int)fw, (unsigned long)extraP->input->device_index);
-    if (fw != PF_GPU_Framework_CUDA) return PF_Err_NONE;   // decline other frameworks -> CPU fallback
-    {
-        char dbg[16];
-        if (GetEnvironmentVariableA("CHRONOBEAT_FORCE_CPU", dbg, sizeof(dbg)) > 0) {
-            ChronoLog("GPUDeviceSetup: CHRONOBEAT_FORCE_CPU set -> declining GPU");
-            return PF_Err_NONE;
-        }
-    }
-
-    AEFX_SuiteScoper<PF_GPUDeviceSuite1> gpuSuite = AEFX_SuiteScoper<PF_GPUDeviceSuite1>(in_data, kPFGPUDeviceSuite, kPFGPUDeviceSuiteVersion1, out_data);
-    PF_GPUDeviceInfo dev;
-    AEFX_CLR_STRUCT(dev);
-    ERR(gpuSuite->GetDeviceInfo(in_data->effect_ref, extraP->input->device_index, &dev));
-
-    CudaDriver &drv = Cuda();
-    if (!drv.loaded) { ChronoLog("GPUDeviceSetup: CUDA driver unavailable, falling back"); return PF_Err_NONE; }
-
-    CUcontext ctx = (CUcontext)dev.contextPV;
-    CUmodule mod = NULL;
-    CUfunction fn = NULL;
-    drv.cuCtxPushCurrent(ctx);
-    CUresult r = drv.cuModuleLoadDataEx(&mod, kChronoKernelImage, 0, NULL, NULL);
-    if (r == 0) r = drv.cuModuleGetFunction(&fn, mod, "ChronoBeatRenderKernel");
-    drv.cuCtxPopCurrent(NULL);
-    if (r != 0) {
-        ChronoLog("GPUDeviceSetup: module load failed r=%d (%s)", (int)r, CudaErrStr(drv, r));
-        if (mod) { drv.cuCtxPushCurrent(ctx); drv.cuModuleUnload(mod); drv.cuCtxPopCurrent(NULL); }
+    if (extra->input->what_gpu != PF_GPU_Framework_CUDA ||
+        GetEnvironmentVariableA("CHRONOBEAT_FORCE_CPU", nullptr, 0) || !Cuda().loaded) return PF_Err_NONE;
+    AEFX_SuiteScoper<PF_GPUDeviceSuite1> gpu(in, kPFGPUDeviceSuite, kPFGPUDeviceSuiteVersion1, out);
+    AEFX_SuiteScoper<PF_HandleSuite1> handles(in, kPFHandleSuite, kPFHandleSuiteVersion1, out);
+    PF_GPUDeviceInfo dev{};
+    Check(gpu->GetDeviceInfo(in->effect_ref, extra->input->device_index, &dev));
+    CudaGpuData data{};
+    data.ctx = static_cast<CUcontext>(dev.contextPV);
+    CudaScope scope(data.ctx);
+    if (!scope.active || Cuda().cuModuleLoadDataEx(&data.module, kChronoKernelImage, 0, nullptr, nullptr))
+        return PF_Err_NONE;
+    if (Cuda().cuModuleGetFunction(&data.kernel, data.module, "ChronoBeatRenderKernel")) {
+        Cuda().cuModuleUnload(data.module);
         return PF_Err_NONE;
     }
-
-    AEFX_SuiteScoper<PF_HandleSuite1> handleSuite = AEFX_SuiteScoper<PF_HandleSuite1>(in_data, kPFHandleSuite, kPFHandleSuiteVersion1, out_data);
-    PF_Handle gpu_dataH = handleSuite->host_new_handle(sizeof(CudaGpuData));
-    CudaGpuData *d = (CudaGpuData *)*gpu_dataH;
-    d->module = mod;
-    d->kernel = fn;
-    d->ctx = ctx;
-
-    extraP->output->gpu_data = gpu_dataH;
-    out_data->out_flags2 = PF_OutFlag2_SUPPORTS_GPU_RENDER_F32;
-    ChronoLog("GPUDeviceSetup: CUDA accepted (device_framework=%d)", (int)dev.device_framework);
+    auto handle = handles->host_new_handle(sizeof(data));
+    if (!handle || !*handle) {
+        if (handle) handles->host_dispose_handle(handle);
+        Cuda().cuModuleUnload(data.module);
+        return PF_Err_OUT_OF_MEMORY;
+    }
+    *reinterpret_cast<CudaGpuData *>(*handle) = data;
+    extra->output->gpu_data = handle;
+    out->out_flags2 = PF_OutFlag2_SUPPORTS_GPU_RENDER_F32;
     return PF_Err_NONE;
 }
 
-static PF_Err GPUDeviceSetdown(PF_InData *in_data, PF_OutData *out_data, PF_GPUDeviceSetdownExtra *extraP)
+static PF_Err GPUDeviceSetdown(PF_InData *in, PF_OutData *out, PF_GPUDeviceSetdownExtra *extra)
 {
-    ChronoLog("GPUDeviceSetdown what_gpu=%d", (int)extraP->input->what_gpu);
-    if (extraP->input->what_gpu != PF_GPU_Framework_CUDA) return PF_Err_NONE;
-    PF_Handle gpu_dataH = (PF_Handle)extraP->input->gpu_data;
-    if (!gpu_dataH) return PF_Err_NONE;
-    CudaGpuData *d = (CudaGpuData *)*gpu_dataH;
-    CudaDriver &drv = Cuda();
-    if (d && d->module && drv.loaded) {
-        drv.cuCtxPushCurrent(d->ctx);
-        drv.cuModuleUnload(d->module);
-        drv.cuCtxPopCurrent(NULL);
-    }
-    AEFX_SuiteScoper<PF_HandleSuite1> handleSuite = AEFX_SuiteScoper<PF_HandleSuite1>(in_data, kPFHandleSuite, kPFHandleSuiteVersion1, out_data);
-    handleSuite->host_dispose_handle(gpu_dataH);
+    auto handle = (PF_Handle)extra->input->gpu_data;
+    if (extra->input->what_gpu != PF_GPU_Framework_CUDA || !handle) return PF_Err_NONE;
+    AEFX_SuiteScoper<PF_HandleSuite1> handles(in, kPFHandleSuite, kPFHandleSuiteVersion1, out);
+    const auto data = *reinterpret_cast<const CudaGpuData *>(*handle);
+    CudaScope scope(data.ctx);
+    handles->host_dispose_handle(handle);
+    if (!scope.active || Cuda().cuModuleUnload(data.module)) return PF_Err_INTERNAL_STRUCT_DAMAGED;
     return PF_Err_NONE;
 }
 
-static PF_Err SmartRenderGPU(PF_InData *in_data, PF_OutData *out_data, PF_PixelFormat pixel_format,
-                             PF_EffectWorld *input_worldP, PF_EffectWorld *output_worldP,
-                             PF_SmartRenderExtra *extraP, PreRenderData *info)
+static PF_Err SmartRenderGPU(RenderJob &job, PF_OutData *out, PF_SmartRenderExtra *extra)
 {
-    PF_Err err = PF_Err_NONE;
-    if (pixel_format != PF_PixelFormat_GPU_BGRA128) {
-        ChronoLog("SmartRenderGPU: unexpected pixel format %d", (int)pixel_format);
-        return PF_Err_UNRECOGNIZED_PARAM_TYPE;
+    auto handle = (PF_Handle)extra->input->gpu_data;
+    if (!handle || !*handle) return PF_Err_INTERNAL_STRUCT_DAMAGED;
+    const auto data = *reinterpret_cast<const CudaGpuData *>(*handle);
+    auto in = job.host;
+    AEFX_SuiteScoper<PF_GPUDeviceSuite1> gpu(in, kPFGPUDeviceSuite, kPFGPUDeviceSuiteVersion1, out);
+    PF_GPUDeviceInfo dev{};
+    Check(gpu->GetDeviceInfo(in->effect_ref, extra->input->device_index, &dev));
+    if (!data.kernel || dev.contextPV != data.ctx) return PF_Err_INTERNAL_STRUCT_DAMAGED;
+    void *src = nullptr, *dst = nullptr;
+    int sw = 0, sh = 0, srcStride = 0;
+    if (job.src && job.src->width > 0 && job.src->height > 0) {
+        Check(gpu->GetGPUWorldData(in->effect_ref, job.src, &src));
+        if (!src) return PF_Err_BAD_CALLBACK_PARAM;
+        sw = job.src->width;
+        sh = job.src->height;
+        srcStride = job.src->rowbytes / 16;
     }
-    PF_Handle gpu_dataH = (PF_Handle)extraP->input->gpu_data;
-    if (!gpu_dataH) return PF_Err_INTERNAL_STRUCT_DAMAGED;
-    CudaGpuData *d = (CudaGpuData *)*gpu_dataH;
-    CudaDriver &drv = Cuda();
-    if (!d || !d->kernel || !drv.loaded) return PF_Err_INTERNAL_STRUCT_DAMAGED;
-
-    AEFX_SuiteScoper<PF_GPUDeviceSuite1> gpuSuite = AEFX_SuiteScoper<PF_GPUDeviceSuite1>(in_data, kPFGPUDeviceSuite, kPFGPUDeviceSuiteVersion1, out_data);
-    PF_GPUDeviceInfo dev;
-    AEFX_CLR_STRUCT(dev);
-    ERR(gpuSuite->GetDeviceInfo(in_data->effect_ref, extraP->input->device_index, &dev));
-
-    void *src_mem = NULL;
-    void *dst_mem = NULL;
-    int srcStride = 0;
-    if (input_worldP) {
-        ERR(gpuSuite->GetGPUWorldData(in_data->effect_ref, input_worldP, &src_mem));
-        srcStride = input_worldP->rowbytes / 16;
-    }
-    ERR(gpuSuite->GetGPUWorldData(in_data->effect_ref, output_worldP, &dst_mem));
-
-    int width = output_worldP->width;
-    int height = output_worldP->height;
-    int dstStride = output_worldP->rowbytes / 16;
-    if (width <= 0 || height <= 0) return PF_Err_NONE;
-
-    RenderParams P = info->P;
-    P.originX = (float)output_worldP->origin_x;
-    P.originY = (float)output_worldP->origin_y;
-
-    CUstream stream = (CUstream)dev.command_queuePV;
-    drv.cuCtxPushCurrent((CUcontext)dev.contextPV);
-    void *args[] = { &dst_mem, &src_mem, &width, &height, &dstStride, &srcStride, &P };
-    CUresult r = drv.cuLaunchKernel(d->kernel,
-                                    (unsigned int)((width + 15) / 16), (unsigned int)((height + 15) / 16), 1,
-                                    16, 16, 1, 0, stream, args, NULL);
-    drv.cuCtxPopCurrent(NULL);
-    if (r != 0) {
-        ChronoLog("SmartRenderGPU: launch failed r=%d (%s) %dx%d", (int)r, CudaErrStr(drv, r), width, height);
-        err = PF_Err_INTERNAL_STRUCT_DAMAGED;
-    } else {
-        // ChronoLog("SRGPU launched %dx%d stride=%d origin=(%d,%d)", width, height, dstStride, output_worldP->origin_x, output_worldP->origin_y);
-    }
-    return err;
+    Check(gpu->GetGPUWorldData(in->effect_ref, job.dst, &dst));
+    if (!dst) return PF_Err_BAD_CALLBACK_PARAM;
+    int w = job.dst->width, h = job.dst->height, dstStride = job.dst->rowbytes / 16;
+    CudaScope scope(data.ctx);
+    if (!scope.active) return PF_Err_INTERNAL_STRUCT_DAMAGED;
+    void *args[] = {&dst, &src, &w, &h, &dstStride, &srcStride, &sw, &sh, &job.dx, &job.dy, &job.frame};
+    auto stream = static_cast<CUstream>(dev.command_queuePV);
+    if (Cuda().cuLaunchKernel(data.kernel, (w + 15) / 16, (h + 15) / 16, 1, 16, 16, 1, 0, stream, args, nullptr))
+        return PF_Err_INTERNAL_STRUCT_DAMAGED;
+    return PF_Err_NONE;
 }
 
-// ---------------------------------------------------------------------------------------------
-// SmartRender dispatcher
-
-static PF_Err SmartRender(PF_InData *in_data, PF_OutData *out_data, PF_SmartRenderExtra *extraP, bool isGPU)
+struct LayerCheckout
 {
-    PF_Err err = PF_Err_NONE, err2 = PF_Err_NONE;
-    PF_EffectWorld *input_worldP = NULL, *output_worldP = NULL;
-    PreRenderData *info = (PreRenderData *)extraP->input->pre_render_data;
-    if (!info) return PF_Err_INTERNAL_STRUCT_DAMAGED;
-
-    ERR(extraP->cb->checkout_layer_pixels(in_data->effect_ref, P_INPUT, &input_worldP));
-    ERR(extraP->cb->checkout_output(in_data->effect_ref, &output_worldP));
-    if (err || !output_worldP) {
-        if (input_worldP) extraP->cb->checkin_layer_pixels(in_data->effect_ref, P_INPUT);
-        return err ? err : PF_Err_INTERNAL_STRUCT_DAMAGED;
+    PF_ProgPtr effect;
+    PF_SmartRenderExtra *extra;
+    bool active;
+    PF_Err release() {
+        if (!active) return PF_Err_NONE;
+        active = false;
+        return extra->cb->checkin_layer_pixels(effect, P_INPUT);
     }
+    ~LayerCheckout() { release(); }
+};
 
-    AEFX_SuiteScoper<PF_WorldSuite2> worldSuite = AEFX_SuiteScoper<PF_WorldSuite2>(in_data, kPFWorldSuite, kPFWorldSuiteVersion2, out_data);
-    PF_PixelFormat pixel_format = PF_PixelFormat_INVALID;
-    ERR(worldSuite->PF_GetPixelFormat(input_worldP ? input_worldP : output_worldP, &pixel_format));
-
+static PF_Err SmartRender(PF_InData *in, PF_OutData *out, PF_SmartRenderExtra *extra, bool isGPU)
+{
+    if (!extra->input->pre_render_data) return PF_Err_INTERNAL_STRUCT_DAMAGED;
+    auto p = *static_cast<const RenderParams *>(extra->input->pre_render_data);
+    LayerCheckout layer{in->effect_ref, extra, false};
+    PF_EffectWorld *src = nullptr, *dst = nullptr;
+    if (p.overSource) {
+        Check(extra->cb->checkout_layer_pixels(in->effect_ref, P_INPUT, &src));
+        layer.active = true;
+    }
+    Check(extra->cb->checkout_output(in->effect_ref, &dst));
+    if (!dst) return PF_Err_INTERNAL_STRUCT_DAMAGED;
+    if (dst->width <= 0 || dst->height <= 0) return layer.release();
+    AEFX_SuiteScoper<PF_WorldSuite2> worlds(in, kPFWorldSuite, kPFWorldSuiteVersion2, out);
+    PF_PixelFormat fmt = PF_PixelFormat_INVALID;
+    Check(worlds->PF_GetPixelFormat(dst, &fmt));
+    if (src && src->width > 0 && src->height > 0) {
+        PF_PixelFormat srcFmt = PF_PixelFormat_INVALID;
+        Check(worlds->PF_GetPixelFormat(src, &srcFmt));
+        if (srcFmt != fmt) return PF_Err_BAD_CALLBACK_PARAM;
+    }
+    p.originX = dst->origin_x * p.pixelToLayer;
+    p.originY = dst->origin_y * p.pixelToLayerY;
+    RenderJob job{in, src, dst, src ? int(dst->origin_x - src->origin_x) : 0,
+                  src ? int(dst->origin_y - src->origin_y) : 0, chrono::prepare(p)};
     if (isGPU) {
-        ERR(SmartRenderGPU(in_data, out_data, pixel_format, input_worldP, output_worldP, extraP, info));
+        if (fmt != PF_PixelFormat_GPU_BGRA128) return PF_Err_BAD_CALLBACK_PARAM;
+        Check(SmartRenderGPU(job, out, extra));
     } else {
-        ERR(RenderWorldCPU(in_data, out_data, input_worldP, output_worldP, info));
+        Check(RenderWorldCPU(job, out, fmt));
     }
-
-    if (input_worldP) ERR2(extraP->cb->checkin_layer_pixels(in_data->effect_ref, P_INPUT));
-    return err;
+    return layer.release();
 }
 
-// ---------------------------------------------------------------------------------------------
 // Entry points
 
 extern "C" DllExport PF_Err PluginDataEntryFunction2(PF_PluginDataPtr inPtr, PF_PluginDataCB2 inPluginDataCallBackPtr,
@@ -814,6 +758,10 @@ extern "C" DllExport PF_Err EffectMain(PF_Cmd cmd, PF_InData *in_data, PF_OutDat
         }
     } catch (PF_Err &thrown_err) {
         err = thrown_err;
+    } catch (const std::bad_alloc &) {
+        err = PF_Err_OUT_OF_MEMORY;
+    } catch (...) {
+        err = PF_Err_INTERNAL_STRUCT_DAMAGED;
     }
     return err;
 }

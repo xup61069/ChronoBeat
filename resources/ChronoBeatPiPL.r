@@ -21,7 +21,7 @@ resource 'PiPL' (16000) {
 		},
 		/* [3] */
 		Category {
-			"ChronoBeat"
+			"Generate"
 		},
 #ifdef AE_OS_WIN
     #if defined(AE_PROC_INTELx64)
@@ -45,7 +45,7 @@ resource 'PiPL' (16000) {
 		},
 		/* [8] */
 		AE_Effect_Version {
-			525825
+			1050113
 		},
 		/* [9] */
 		AE_Effect_Info_Flags {
@@ -68,7 +68,7 @@ resource 'PiPL' (16000) {
 		},
 		/* [13] */
 		AE_Effect_Support_URL {
-			"https://example.com/chronobeat"
+			"https://github.com/xup61069/ChronoBeat"
 		}
 	}
 };

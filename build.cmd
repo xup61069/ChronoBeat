@@ -4,10 +4,12 @@ rem  ChronoBeat build script (Windows x64)
 rem  Copyright (C) 2026 xup61069
 rem  SPDX-License-Identifier: GPL-3.0-or-later
 rem
+rem    build.cmd host-test   test host callbacks with SDK mocks after kernel build
 rem    build.cmd all         build the AE plug-in (dist\ChronoBeat.aex)
 rem    build.cmd kernel      compile + embed the CUDA fatbin only
 rem    build.cmd plugin      compile + link the plug-in (reuses the fatbin)
 rem    build.cmd standalone  build the standalone CPU renderer (tools\render_test.cpp)
+rem    build.cmd gpu-test    rebuild kernel, compare GPU and CPU, time CUDA launches
 rem
 rem  Required for "all" / "plugin":
 rem    - Visual Studio 2022 Build Tools (or newer) with the C++ x64 toolset
@@ -19,11 +21,15 @@ rem
 rem  Optional overrides (used by the developer checkout):
 rem    AESDK_ROOT, CUDA_NVCC, CUDA_RUNTIME_INCLUDE
 rem ---------------------------------------------------------------------------
-setlocal enabledelayedexpansion
+setlocal DisableDelayedExpansion
 set "ROOT=%~dp0"
 if "%ROOT:~-1%"=="\" set "ROOT=%ROOT:~0,-1%"
 set "STEP=%~1"
 if "%STEP%"=="" set "STEP=all"
+if /i not "%STEP%"=="all" if /i not "%STEP%"=="standalone" if /i not "%STEP%"=="kernel" if /i not "%STEP%"=="plugin" if /i not "%STEP%"=="gpu-test" if /i not "%STEP%"=="host-test" (
+  echo Usage: build.cmd [all^|standalone^|kernel^|plugin^|gpu-test^|host-test]
+  exit /b 1
+)
 set "BUILD=%ROOT%\build"
 set "OUT=%ROOT%\dist"
 set "SRC=%ROOT%\src"
@@ -50,6 +56,8 @@ if errorlevel 1 exit /b 1
 if not exist "%BUILD%" mkdir "%BUILD%"
 
 if /i "%STEP%"=="standalone" goto :standalone
+if /i "%STEP%"=="kernel" goto :kernel
+if /i "%STEP%"=="gpu-test" goto :kernel
 if not exist "%OUT%" mkdir "%OUT%"
 
 rem ---------- After Effects SDK ----------
@@ -65,10 +73,13 @@ if not exist "%SDK%\Headers\AE_Effect.h" (
   exit /b 1
 )
 
+if /i "%STEP%"=="host-test" goto :plugin
 if /i "%STEP%"=="plugin" goto :plugin
 
 rem ---------- nvcc ----------
+:kernel
 set "NVCC=%CUDA_NVCC%"
+if not defined NVCC if exist "%ROOT%\third_party\cuda\bin\nvcc.exe" set "NVCC=%ROOT%\third_party\cuda\bin\nvcc.exe"
 if not defined NVCC if exist "%ROOT%\tools\cuda_nvcc_full\cuda_nvcc-windows-x86_64-12.8.93-archive\bin\nvcc.exe" set "NVCC=%ROOT%\tools\cuda_nvcc_full\cuda_nvcc-windows-x86_64-12.8.93-archive\bin\nvcc.exe"
 if not defined NVCC if defined CUDA_PATH if exist "%CUDA_PATH%\bin\nvcc.exe" set "NVCC=%CUDA_PATH%\bin\nvcc.exe"
 if not defined NVCC (
@@ -85,13 +96,16 @@ if defined CUDA_RUNTIME_INCLUDE set "NVCCINC=%NVCCINC% -I "%CUDA_RUNTIME_INCLUDE
 if not defined CUDA_RUNTIME_INCLUDE if exist "%ROOT%\tools\cuda_runtime\nvidia\cuda_runtime\include\cuda_runtime.h" set "NVCCINC=%NVCCINC% -I "%ROOT%\tools\cuda_runtime\nvidia\cuda_runtime\include""
 
 echo === [1/4] CUDA fatbin ===
-"%NVCC%" -fatbin -O3 -std=c++14 %NVCC_ALLOW% ^
+rem CUDA 13 no longer supports compute_70. Keep Volta PTX on CUDA 12.
+set "PTX_BASE=75"
+"%NVCC%" --list-gpu-arch | findstr /x "compute_70" >nul && set "PTX_BASE=70"
+"%NVCC%" -fatbin -O3 -std=c++17 -Xcompiler /utf-8 --threads 4 %NVCC_ALLOW% ^
   -gencode arch=compute_75,code=sm_75 ^
   -gencode arch=compute_86,code=sm_86 ^
   -gencode arch=compute_89,code=sm_89 ^
   -gencode arch=compute_120,code=sm_120 ^
   -gencode arch=compute_89,code=compute_89 ^
-  -gencode arch=compute_70,code=compute_70 ^
+  -gencode arch=compute_%PTX_BASE%,code=compute_%PTX_BASE% ^
   -I "%SRC%" %NVCCINC% ^
   -o "%BUILD%\ChronoKernel.fatbin" "%SRC%\gpu\ChronoKernel.cu"
 if errorlevel 1 exit /b 1
@@ -105,12 +119,26 @@ if errorlevel 1 (
 node "%ROOT%\tools\embed_fatbin.js" "%BUILD%\ChronoKernel.fatbin" "%SRC%\gpu\ChronoKernelImage.h"
 if errorlevel 1 exit /b 1
 if /i "%STEP%"=="kernel" exit /b 0
+if /i "%STEP%"=="gpu-test" goto :gpu_test
+
+:plugin
 if not exist "%SRC%\gpu\ChronoKernelImage.h" (
   echo [ChronoBeat] src\gpu\ChronoKernelImage.h is missing. Run "build.cmd kernel" or "build.cmd all" first.
   exit /b 1
 )
 
-:plugin
+if /i "%STEP%"=="host-test" (
+  pushd "%BUILD%" || exit /b 1
+  cl /nologo /std:c++17 /utf-8 /O2 /MT /EHsc /W3 /D MSWindows /D WIN32 /D _WINDOWS /D _CRT_SECURE_NO_WARNINGS ^
+    /I "%SRC%" /I "%SDK%\Headers" /I "%SDK%\Headers\SP" /I "%SDK%\Util" /I "%ROOT%\resources" ^
+    "%ROOT%\tools\host_test.cpp" "%SDK%\Util\Smart_Utils.cpp" /Fe:host_test.exe
+  if errorlevel 1 goto :failed
+  host_test.exe
+  if errorlevel 1 goto :failed
+  popd
+  exit /b 0
+)
+
 echo === [3/4] PiPL ===
 cl /nologo /I "%SDK%\Headers" /EP "%ROOT%\resources\ChronoBeatPiPL.r" > "%BUILD%\ChronoBeatPiPL.rr"
 if errorlevel 1 exit /b 1
@@ -122,23 +150,38 @@ rc /nologo /I "%SDK%\Headers" /fo "%BUILD%\ChronoBeatPiPL.res" "%BUILD%\ChronoBe
 if errorlevel 1 exit /b 1
 
 echo === [4/4] Compile and link ===
-pushd "%BUILD%"
-cl /nologo /c /O2 /MT /EHsc /W3 /D MSWindows /D WIN32 /D _WINDOWS /D _CRT_SECURE_NO_WARNINGS ^
+pushd "%BUILD%" || exit /b 1
+cl /nologo /std:c++17 /utf-8 /c /O2 /MT /EHsc /W3 /D MSWindows /D WIN32 /D _WINDOWS /D _CRT_SECURE_NO_WARNINGS ^
   /I "%SRC%" /I "%SDK%\Headers" /I "%SDK%\Headers\SP" /I "%SDK%\Util" /I "%ROOT%\resources" ^
   "%SRC%\ChronoBeat.cpp" "%SDK%\Util\Smart_Utils.cpp"
-if errorlevel 1 exit /b 1
+if errorlevel 1 goto :failed
 link /nologo /DLL /OUT:"%OUT%\ChronoBeat.aex" /IMPLIB:"%BUILD%\ChronoBeat.lib" /SUBSYSTEM:WINDOWS /MACHINE:X64 ^
   ChronoBeat.obj Smart_Utils.obj ChronoBeatPiPL.res kernel32.lib user32.lib
-if errorlevel 1 exit /b 1
+if errorlevel 1 goto :failed
 popd
 echo BUILD OK: %OUT%\ChronoBeat.aex
 exit /b 0
 
 :standalone
 echo === Standalone renderer ===
-pushd "%BUILD%"
-cl /nologo /O2 /EHsc /W3 /D _CRT_SECURE_NO_WARNINGS /I "%SRC%" "%ROOT%\tools\render_test.cpp" /Fe:"render_test.exe"
-if errorlevel 1 exit /b 1
+pushd "%BUILD%" || exit /b 1
+cl /nologo /std:c++17 /utf-8 /O2 /EHsc /W3 /D _CRT_SECURE_NO_WARNINGS /I "%SRC%" "%ROOT%\tools\render_test.cpp" /Fe:"render_test.exe"
+if errorlevel 1 goto :failed
 popd
 echo BUILD OK: %BUILD%\render_test.exe
 exit /b 0
+
+:gpu_test
+echo === CUDA correctness and performance ===
+pushd "%BUILD%" || exit /b 1
+cl /nologo /std:c++17 /utf-8 /O2 /EHsc /W3 /I "%SRC%" /I "%CUDAROOT%\include" ^
+  "%ROOT%\tools\gpu_test.cpp" "%CUDAROOT%\lib\x64\cuda.lib" /Fe:"gpu_test.exe"
+if errorlevel 1 goto :failed
+gpu_test.exe
+if errorlevel 1 goto :failed
+popd
+exit /b 0
+
+:failed
+popd
+exit /b 1

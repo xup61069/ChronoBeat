@@ -6,11 +6,11 @@
 #define CHRONO_NAME          "ChronoBeat"
 #define CHRONO_DISPLAY_NAME  "ChronoBeat"
 #define CHRONO_MATCH_NAME    "ChronoBeat BPM Clock"
-#define CHRONO_CATEGORY      "ChronoBeat"
+#define CHRONO_CATEGORY      "Generate"
 #define CHRONO_DESCRIPTION   "GPU-accelerated BPM clock and sound-sync visualizer.\rCombines the clk beat clock and the mozuya BPM Sound Sync dial."
-#define CHRONO_SUPPORT_URL   "https://example.com/chronobeat"
+#define CHRONO_SUPPORT_URL   "https://github.com/xup61069/ChronoBeat"
 
-#define CHRONO_MAJOR_VERSION 1
+#define CHRONO_MAJOR_VERSION 2
 #define CHRONO_MINOR_VERSION 0
 #define CHRONO_BUG_VERSION   0
 #define CHRONO_STAGE_VERSION PF_Stage_RELEASE
@@ -93,7 +93,9 @@ enum ChronoParamID
     P_OVER_SOURCE,          // 59
     P_END_LAYOUT,           // 60
 
-    P_NUM_PARAMS            // 61
+    P_REVERSE,              // 61
+    P_SWING,                // 62
+    P_NUM_PARAMS            // 63
 };
 
 // Parameter defaults (kept in one place so the preset script and the plug-in agree).
@@ -123,7 +125,3 @@ enum ChronoParamID
 #define DEF_QUAD_WEDGE_OPACITY 100.0f
 #define DEF_QUAD_HAND       2.6f
 #define DEF_BEAT_DECIMALS   3.0f
-#define DEF_BACKDROP_OPACITY_F 0.70f
-
-// Number of real (non-topic) parameters the render parameter fetch knows about.
-// (Used only for sanity checks while building.)

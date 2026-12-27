@@ -4,28 +4,29 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "RenderCore.h"
 
+// The host prepares all geometry once. Keep references to the argument in
+// grid constant memory, avoiding a private copy per thread for text lookups.
 extern "C" __global__ void ChronoBeatRenderKernel(
     float4 *__restrict__ dst,
     const float4 *__restrict__ src,
     int width, int height,
     int dstStride, int srcStride,
-    RenderParams P)
+    int srcWidth, int srcHeight, int srcDX, int srcDY,
+    const __grid_constant__ chrono::Frame frame)
 {
     int x = blockIdx.x * blockDim.x + threadIdx.x;
     int y = blockIdx.y * blockDim.y + threadIdx.y;
     if (x >= width || y >= height) return;
 
     // AE GPU worlds are BGRA float; RenderCore works in RGBA.
-    chrono::RGBA srcRgba;
-    srcRgba.r = 0.0f; srcRgba.g = 0.0f; srcRgba.b = 0.0f; srcRgba.a = 0.0f;
-    if (src != 0 && P.overSource) {
-        float4 s = src[y * srcStride + x];
-        srcRgba.r = s.z; srcRgba.g = s.y; srcRgba.b = s.x; srcRgba.a = s.w;
+    // Input and output can be different tiles. Strides are float4 counts.
+    chrono::RGBA srcRgba{};
+    const int sx = x + srcDX, sy = y + srcDY;
+    if (src && frame.p.overSource && sx >= 0 && sx < srcWidth && sy >= 0 && sy < srcHeight) {
+        const float4 s = src[static_cast<long long>(sy) * srcStride + sx];
+        srcRgba = {s.z, s.y, s.x, s.w};
     }
 
-    chrono::RGBA o = chrono::shadePixel(P, (float)x, (float)y, srcRgba);
-
-    float4 d;
-    d.x = o.b; d.y = o.g; d.z = o.r; d.w = o.a;
-    dst[y * dstStride + x] = d;
+    const chrono::RGBA o = chrono::shadePixel(frame, (float)x, (float)y, srcRgba);
+    dst[static_cast<long long>(y) * dstStride + x] = make_float4(o.b, o.g, o.r, o.a);
 }

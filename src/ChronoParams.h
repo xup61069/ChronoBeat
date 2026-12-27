@@ -9,6 +9,7 @@ struct RenderParams
     float layerW, layerH;       // full-resolution layer size, pixels
     float originX, originY;     // buffer origin in layer coordinates
     float pixelToLayer;         // buffer pixel step in layer pixels (downsample)
+    float pixelToLayerY;        // zero uses X
     float centerX, centerY;     // normalized 0..1 center in layer
     float scale;                // user scale (1 = 100%), clock radius 100 on a 250px min-dimension
     float opacity;              // master opacity 0..1
@@ -16,10 +17,13 @@ struct RenderParams
 
     // Time
     float bpmNow;               // BPM at current time
-    float beatPos;              // absolute beat position (already offset)
+    double beatPos;              // absolute beat position (already offset)
     float beatsPerMeasure;      // "beat"
     float beatLevel;            // "beatlevel"
     float subSteps;             // substep lines per beat
+
+    int reverse;
+    float swing;                // time of eighth-note offbeat, .50 to .75
 
     // Backdrop
     int   backdropMode;         // 0 off, 1 disc, 2 full frame

@@ -16,12 +16,16 @@ jobs:
         shell: cmd
         run: build.cmd standalone
 
+      - name: Check composition, timing and tile consistency
+        shell: cmd
+        run: build\render_test.exe --test
+
       - name: Smoke render the clock, Sound Sync and hybrid looks
         shell: cmd
         run: |
-          build\render_test.exe clock 600 0.5 128 build\smoke_clock.bmp
-          build\render_test.exe mozuya 600 0.6 150 build\smoke_mozuya.bmp
-          build\render_test.exe hybrid 600 0.62 128 build\smoke_hybrid.bmp
+          build\render_test.exe clock 601 0.5 128 build\smoke_clock.bmp || exit /b 1
+          build\render_test.exe mozuya 600 0.6 150 build\smoke_mozuya.bmp || exit /b 1
+          build\render_test.exe hybrid 600 0.62 128 build\smoke_hybrid.bmp || exit /b 1
           if not exist build\smoke_clock.bmp exit /b 1
           if not exist build\smoke_mozuya.bmp exit /b 1
           if not exist build\smoke_hybrid.bmp exit /b 1

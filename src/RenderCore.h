@@ -5,9 +5,7 @@
 // 250-unit square centered on (0,0), x right, y down.
 #pragma once
 #include "ChronoParams.h"
-#if !defined(__CUDACC__)
 #include <math.h>
-#endif
 
 #if defined(__CUDACC__)
 #define CHRONO_HD __host__ __device__ __forceinline__
@@ -15,564 +13,505 @@
 #define CHRONO_HD inline
 #endif
 
-namespace chrono
-{
+namespace chrono {
 #define CHRONO_DEG 0.0174532925199433f
 
-    struct RGBA { float r, g, b, a; };
+struct RGBA {
+    float r, g, b, a;
+};
 
-    CHRONO_HD float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
-    CHRONO_HD float fracf(float v) { return v - floorf(v); }
-    CHRONO_HD float modPos(float v, float m) { float r = v - m * floorf(v / m); if (r < 0.0f) r += m; if (r >= m) r -= m; return r; }
-    CHRONO_HD float sqr(float v) { return v * v; }
+CHRONO_HD float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
-    // Premultiplied "over" of a straight-colored, constant-alpha layer onto dst.
-    CHRONO_HD void over(RGBA &dst, float r, float g, float b, float a)
-    {
-        if (a <= 0.0f) return;
-        if (a > 1.0f) a = 1.0f;
-        float ia = 1.0f - a;
-        dst.r = r * a + dst.r * ia;
-        dst.g = g * a + dst.g * ia;
-        dst.b = b * a + dst.b * ia;
-        dst.a = a + dst.a * ia;
+// Premultiplied "over" of a straight-colored, constant-alpha layer onto dst.
+CHRONO_HD void over(RGBA &dst, float r, float g, float b, float a) {
+    if (a <= 0.0f)
+        return;
+    if (a > 1.0f)
+        a = 1.0f;
+    float ia = 1.0f - a;
+    dst.r = r * a + dst.r * ia;
+    dst.g = g * a + dst.g * ia;
+    dst.b = b * a + dst.b * ia;
+    dst.a = a + dst.a * ia;
+}
+
+// Premultiplied-over-premultiplied (top over bottom).
+CHRONO_HD RGBA overPremul(RGBA top, RGBA bottom) {
+    float ia = 1.0f - top.a;
+    RGBA o;
+    o.r = top.r + bottom.r * ia;
+    o.g = top.g + bottom.g * ia;
+    o.b = top.b + bottom.b * ia;
+    o.a = top.a + bottom.a * ia;
+    return o;
+}
+
+// ---------------------------------------------------------------- shapes
+
+CHRONO_HD float discCov(float d, float R, float edge, float px) {
+    float e = edge > px ? edge : px;
+    return clampf((R - d) / e + 0.5f, 0.0f, 1.0f);
+}
+
+// Annulus [r0, r1] with soft edges of width `feather` (never sharper than a pixel).
+CHRONO_HD float bandCov(float d, float r0, float r1, float feather, float px) {
+    float e = feather > px ? feather : px;
+    float cIn = clampf((d - r0) / e + 0.5f, 0.0f, 1.0f);
+    float cOut = clampf((r1 - d) / e + 0.5f, 0.0f, 1.0f);
+    return cIn * cOut;
+}
+
+CHRONO_HD float capsuleCov(float px_, float py_, float ax, float ay, float bx, float by, float halfW,
+                           float px) {
+    float vx = bx - ax, vy = by - ay;
+    float wx = px_ - ax, wy = py_ - ay;
+    float len2 = vx * vx + vy * vy;
+    float t = len2 > 1e-12f ? clampf((wx * vx + wy * vy) / len2, 0.0f, 1.0f) : 0.0f;
+    float qx = px_ - (ax + t * vx);
+    float qy = py_ - (ay + t * vy);
+    float dist = sqrtf(qx * qx + qy * qy);
+    return clampf((halfW - dist) / px + 0.5f, 0.0f, 1.0f);
+}
+
+// Immutable stroke outlines in 1/200 em units. Keep these off the stack
+// and out of the kernel arguments. Only the host lays out text.
+struct Stroke {
+    unsigned char x, y, u, v;
+};
+struct Glyph {
+    int count;
+    Stroke strokes[18];
+};
+#ifdef __CUDA_ARCH__
+static __device__ __constant__ const Glyph font[] = {
+#else
+static const Glyph font[] = {
+#endif
+    {12,
+     {{52, 9, 72, 21},
+      {72, 21, 86, 54},
+      {86, 54, 91, 100},
+      {91, 100, 86, 145},
+      {86, 145, 72, 179},
+      {72, 179, 52, 191},
+      {52, 191, 33, 179},
+      {33, 179, 18, 146},
+      {18, 146, 13, 100},
+      {13, 100, 18, 54},
+      {18, 54, 32, 21},
+      {32, 21, 52, 9}}},                                            // 0
+    {3, {{28, 52, 62, 16}, {62, 16, 62, 192}, {26, 192, 94, 192}}}, // 1
+    {8,
+     {{16, 56, 22, 28},
+      {22, 28, 44, 9},
+      {44, 9, 66, 8},
+      {66, 8, 86, 24},
+      {86, 24, 90, 54},
+      {90, 54, 76, 86},
+      {76, 86, 16, 190},
+      {16, 190, 94, 190}}}, // 2
+    {12,
+     {{16, 24, 40, 9},
+      {40, 9, 68, 8},
+      {68, 8, 86, 24},
+      {86, 24, 88, 52},
+      {88, 52, 72, 80},
+      {72, 80, 44, 92},
+      {44, 92, 72, 102},
+      {72, 102, 90, 128},
+      {90, 128, 88, 164},
+      {88, 164, 68, 188},
+      {68, 188, 40, 192},
+      {40, 192, 16, 176}}},                                          // 3
+    {3, {{76, 190, 76, 10}, {76, 10, 14, 132}, {14, 132, 96, 132}}}, // 4
+    {9,
+     {{88, 10, 26, 10},
+      {26, 10, 22, 88},
+      {22, 88, 52, 80},
+      {52, 80, 76, 88},
+      {76, 88, 90, 116},
+      {90, 116, 88, 156},
+      {88, 156, 68, 186},
+      {68, 186, 42, 192},
+      {42, 192, 16, 176}}}, // 5
+    {13,
+     {{84, 20, 60, 8},
+      {60, 8, 36, 20},
+      {36, 20, 20, 56},
+      {20, 56, 16, 104},
+      {16, 104, 18, 148},
+      {18, 148, 32, 180},
+      {32, 180, 54, 192},
+      {54, 192, 78, 182},
+      {78, 182, 90, 148},
+      {90, 148, 84, 112},
+      {84, 112, 62, 90},
+      {62, 90, 36, 92},
+      {36, 92, 18, 116}}},                      // 6
+    {2, {{14, 10, 94, 10}, {94, 10, 50, 192}}}, // 7
+    {16,
+     {{52, 8, 28, 20},
+      {28, 20, 20, 44},
+      {20, 44, 28, 70},
+      {28, 70, 52, 92},
+      {52, 92, 76, 70},
+      {76, 70, 84, 44},
+      {84, 44, 76, 20},
+      {76, 20, 52, 8},
+      {52, 92, 24, 112},
+      {24, 112, 16, 144},
+      {16, 144, 24, 176},
+      {24, 176, 52, 192},
+      {52, 192, 80, 176},
+      {80, 176, 88, 144},
+      {88, 144, 80, 112},
+      {80, 112, 52, 92}}}, // 8
+    {13,
+     {{20, 180, 44, 192},
+      {44, 192, 68, 180},
+      {68, 180, 84, 144},
+      {84, 144, 88, 96},
+      {88, 96, 86, 52},
+      {86, 52, 72, 20},
+      {72, 20, 50, 8},
+      {50, 8, 26, 18},
+      {26, 18, 14, 52},
+      {14, 52, 20, 88},
+      {20, 88, 42, 110},
+      {42, 110, 68, 108},
+      {68, 108, 86, 84}}},     // 9
+    {1, {{26, 178, 27, 184}}}, // .
+    {1, {{14, 196, 86, 4}}},   // /
+    {9,
+     {{22, 6, 22, 194},
+      {22, 104, 36, 76},
+      {36, 76, 60, 70},
+      {60, 70, 80, 88},
+      {80, 88, 86, 124},
+      {86, 124, 84, 156},
+      {84, 156, 68, 184},
+      {68, 184, 44, 192},
+      {44, 192, 22, 168}}}, // b
+    {10,
+     {{18, 128, 84, 128},
+      {84, 128, 84, 96},
+      {84, 96, 68, 72},
+      {68, 72, 42, 70},
+      {42, 70, 20, 90},
+      {20, 90, 16, 128},
+      {16, 128, 22, 168},
+      {22, 168, 44, 190},
+      {44, 190, 70, 190},
+      {70, 190, 84, 176}}}, // e
+    {10,
+     {{82, 74, 82, 194},
+      {82, 108, 74, 80},
+      {74, 80, 52, 70},
+      {52, 70, 28, 80},
+      {28, 80, 16, 110},
+      {16, 110, 16, 152},
+      {16, 152, 28, 180},
+      {28, 180, 52, 192},
+      {52, 192, 74, 180},
+      {74, 180, 82, 156}}},                                                             // a
+    {4, {{36, 16, 36, 168}, {36, 168, 46, 188}, {46, 188, 66, 192}, {10, 70, 64, 70}}}, // t
+    {9,
+     {{22, 74, 22, 236},
+      {22, 104, 36, 76},
+      {36, 76, 60, 70},
+      {60, 70, 80, 88},
+      {80, 88, 86, 124},
+      {86, 124, 84, 156},
+      {84, 156, 68, 184},
+      {68, 184, 44, 192},
+      {44, 192, 22, 168}}}, // p
+    {11,
+     {{14, 74, 14, 194},
+      {14, 112, 24, 80},
+      {24, 80, 44, 72},
+      {44, 72, 58, 88},
+      {58, 88, 60, 120},
+      {60, 120, 60, 194},
+      {60, 112, 72, 80},
+      {72, 80, 92, 72},
+      {92, 72, 106, 88},
+      {106, 88, 108, 120},
+      {108, 120, 108, 194}}}, // m
+    {1, {{20, 100, 84, 100}}} // minus
+};
+
+struct Vector {
+    float x, y;
+};
+struct Run {
+    float left, top, right, height, stroke;
+    int count;
+    unsigned char ids[16];
+    float pen[16];
+};
+struct Frame {
+    RenderParams p;
+    float invScale, px, radius, phase, progress, pulse;
+    Vector hand, small, dial, start;
+    int downbeat, quadrant, steps, lines, runCount;
+    Run runs[12];
+};
+static_assert(sizeof(Frame) < 3900, "Keep CUDA arguments below 4 KB");
+
+inline Vector direction(double turns) {
+    double angle = (turns - floor(turns)) * 6.283185307179586;
+    return {(float)sin(angle), (float)-cos(angle)};
+}
+
+// Fit long counters inside their own column without truncating digits.
+inline void layout(Frame &f, const char *str, float right, float top, float height, float stroke,
+                   float maxWidth, bool centered = false) {
+    Run &run = f.runs[f.runCount++];
+    float width = 0;
+    const char symbols[] = "0123456789./beatpm-";
+    while (*str && run.count < 16) {
+        int id = 0;
+        while (id < 18 && symbols[id] != *str)
+            ++id;
+        run.ids[run.count] = (unsigned char)id;
+        run.pen[run.count++] = width;
+        width += (*str == '.' ? .32f : *str == 'm' ? .74f : .64f);
+        ++str;
     }
+    width -= .09f;
+    float h = fminf(height, maxWidth / width);
+    run.height = h;
+    run.stroke = stroke * h / height;
+    run.top = top + (height - h) * .5f;
+    run.right = right + (centered ? .5f * width * h : 0);
+    run.left = run.right - width * h;
+    for (int i = 0; i < run.count; ++i)
+        run.pen[i] = run.left + run.pen[i] * h;
+}
 
-    // Premultiplied-over-premultiplied (top over bottom).
-    CHRONO_HD RGBA overPremul(RGBA top, RGBA bottom)
-    {
-        float ia = 1.0f - top.a;
-        RGBA o;
-        o.r = top.r + bottom.r * ia;
-        o.g = top.g + bottom.g * ia;
-        o.b = top.b + bottom.b * ia;
-        o.a = top.a + bottom.a * ia;
-        return o;
-    }
+inline void number(Frame &f, double value, int decimals, float x, float y, float h, float stroke, float width,
+                   bool centered = false) {
+    char text[18] = {};
+    int i = 17;
+    double scale = 1;
+    for (int j = 0; j < decimals; ++j)
+        scale *= 10;
+    long long n = (long long)floor(fmin(fabs(value) * scale, 9999999999999.0) + .5);
+    bool negative = value < 0 && n;
+    int digits = 0;
+    do {
+        if (decimals && digits == decimals)
+            text[--i] = '.';
+        text[--i] = (char)('0' + n % 10);
+        ++digits;
+        n /= 10;
+    } while (n || digits <= decimals);
+    if (negative)
+        text[--i] = '-';
+    layout(f, text + i, x, y, h, stroke, width, centered);
+}
 
-    // ---------------------------------------------------------------- shapes
-
-    CHRONO_HD float discCov(float d, float R, float edge, float px)
-    {
-        float e = edge > px ? edge : px;
-        return clampf((R - d) / e + 0.5f, 0.0f, 1.0f);
-    }
-
-    // Annulus [r0, r1] with soft edges of width `feather` (never sharper than a pixel).
-    CHRONO_HD float bandCov(float d, float r0, float r1, float feather, float px)
-    {
-        float e = feather > px ? feather : px;
-        float cIn = clampf((d - r0) / e + 0.5f, 0.0f, 1.0f);
-        float cOut = clampf((r1 - d) / e + 0.5f, 0.0f, 1.0f);
-        return cIn * cOut;
-    }
-
-    CHRONO_HD float capsuleCov(float px_, float py_, float ax, float ay, float bx, float by, float halfW, float px)
-    {
-        float vx = bx - ax, vy = by - ay;
-        float wx = px_ - ax, wy = py_ - ay;
-        float len2 = vx * vx + vy * vy;
-        float t = len2 > 1e-12f ? clampf((wx * vx + wy * vy) / len2, 0.0f, 1.0f) : 0.0f;
-        float qx = px_ - (ax + t * vx);
-        float qy = py_ - (ay + t * vy);
-        float dist = sqrtf(qx * qx + qy * qy);
-        return clampf((halfW - dist) / px + 0.5f, 0.0f, 1.0f);
-    }
-
-    CHRONO_HD void rot(float x, float y, float deg, float &ox, float &oy)
-    {
-        float s = sinf(deg * CHRONO_DEG), c = cosf(deg * CHRONO_DEG);
-        ox = x * c - y * s;
-        oy = x * s + y * c;
-    }
-
-    // Direction vector for an angle measured clockwise from "up" (12 o'clock).
-    CHRONO_HD void dirCW(float deg, float &dx, float &dy)
-    {
-        dx = sinf(deg * CHRONO_DEG);
-        dy = -cosf(deg * CHRONO_DEG);
-    }
-
-    // Pie sector centered on the origin, clockwise from a0 to a1 degrees, radius R.
-    CHRONO_HD float sectorCov(float x, float y, float a0, float a1, float R, float edge, float px)
-    {
-        float d = sqrtf(x * x + y * y);
-        float cR = discCov(d, R, edge, px);
-        if (a1 - a0 >= 359.9f) return cR;
-        float s0 = sinf(a0 * CHRONO_DEG), c0 = cosf(a0 * CHRONO_DEG);
-        float s1 = sinf(a1 * CHRONO_DEG), c1 = cosf(a1 * CHRONO_DEG);
-        // Signed distance inside each boundary ray (positive inside the sweep).
-        float e0 = s0 * y + c0 * x;
-        float e1 = -(s1 * y + c1 * x);
-        float m = e0 < e1 ? e0 : e1;
-        return cR * clampf(m / px + 0.5f, 0.0f, 1.0f);
-    }
-
-    // ---------------------------------------------------------------- stroke font
-
-    struct Seg { float x1, y1, x2, y2; };
-    static const int kMaxSegs = 18;
-
-    CHRONO_HD int addPath(Seg *s, int n, const float *p, int points)
-    {
-        for (int i = 0; i + 1 < points && n < kMaxSegs; i++) {
-            s[n].x1 = p[i * 2]; s[n].y1 = p[i * 2 + 1];
-            s[n].x2 = p[i * 2 + 2]; s[n].y2 = p[i * 2 + 3];
-            n++;
+inline Frame prepare(const RenderParams &input) {
+    Frame f = {};
+    f.p = input;
+    RenderParams &p = f.p;
+    if (p.pixelToLayer <= 0)
+        p.pixelToLayer = 1;
+    if (p.pixelToLayerY <= 0)
+        p.pixelToLayerY = p.pixelToLayer;
+    f.invScale = 250 / fmaxf(.001f, p.scale * fminf(p.layerW, p.layerH));
+    f.px = fmaxf(p.pixelToLayer, p.pixelToLayerY) * f.invScale;
+    const double bar = floor(clampf(p.beatsPerMeasure, 1, 16) + .5);
+    const double beat = floor(p.beatPos), t = p.beatPos - beat;
+    const double swing = clampf(p.swing, .5f, .75f);
+    // Piecewise linear warp keeps every downbeat locked to the host.
+    double phase = t < swing ? .5 * t / swing : .5 + .5 * (t - swing) / (1 - swing);
+    double index = beat - bar * floor(beat / bar);
+    double progress = (index + phase) / bar;
+    double count = (beat + phase) * p.beatLevel * .25;
+    f.phase = (float)phase;
+    f.progress = (float)progress;
+    f.quadrant = (int)(progress * 4) % 4;
+    f.start = direction(f.quadrant * .25);
+    f.hand = direction(phase);
+    f.small = direction(count / bar);
+    f.dial = direction(progress);
+    f.pulse = fmaxf(p.ringBaseOpacity, powf(1 - f.phase, p.pulseFadePower));
+    f.downbeat = index == 0;
+    f.steps = (int)floorf(clampf(p.subSteps, 1, 12) + .5f);
+    f.lines = f.steps * (int)bar;
+    float r = 0;
+    if (p.backdropMode == 1)
+        r = p.backdropRadius;
+    if (p.showTicks || p.showPulse)
+        r = fmaxf(r, p.ringOuter + 6 + p.ringFeather);
+    if (p.showTrail || p.showHands)
+        r = fmaxf(r, fmaxf(p.longOuter, p.longInner) + p.longWidth + 4);
+    if (p.showHands)
+        r = fmaxf(r, p.shortOuter + p.shortWidth);
+    if (p.showQuad)
+        r = fmaxf(r, p.quadRadius + p.quadHandWidth + 3);
+    // In Hybrid keep a single, readable set of numbers.
+    if (p.showClockText) {
+        number(f, count - bar * floor(count / bar), (int)clampf((float)p.beatDecimals, 0, 4),
+               p.showLabels ? 30.f : 0.f, -37, 32, 4.2f, p.showLabels ? 93.f : 115.f, !p.showLabels);
+        if (p.showLabels) {
+            layout(f, "/", 44, -27, 19, 2.5f, 11);
+            number(f, bar, 0, 61, -27, 19, 2.5f, 19);
+            layout(f, "beat", -8, 6, 13, 1.55f, 39);
+            layout(f, "bpm", 48, 6, 13, 1.55f, 39);
         }
-        return n;
-    }
-
-    CHRONO_HD int makeGlyph(int ch, Seg *s)
-    {
-        int n = 0;
-        switch (ch) {
-        case '0':
-            for (int i = 0; i < 12; i++) {
-                float a0 = (float)i * 0.52359878f;
-                float a1 = (float)(i + 1) * 0.52359878f;
-                s[n].x1 = 0.26f + 0.195f * sinf(a0); s[n].y1 = 0.50f - 0.455f * cosf(a0);
-                s[n].x2 = 0.26f + 0.195f * sinf(a1); s[n].y2 = 0.50f - 0.455f * cosf(a1);
-                n++;
-            }
-            return n;
-        case '1': {
-            static const float p[] = { 0.14f, 0.26f, 0.31f, 0.08f, 0.31f, 0.96f };
-            static const float b[] = { 0.13f, 0.96f, 0.47f, 0.96f };
-            n = addPath(s, n, p, 3);
-            n = addPath(s, n, b, 2);
-            return n; }
-        case '2': {
-            static const float p[] = { 0.08f, 0.28f, 0.11f, 0.14f, 0.22f, 0.045f, 0.33f, 0.04f, 0.43f, 0.12f, 0.45f, 0.27f, 0.38f, 0.43f, 0.08f, 0.95f, 0.47f, 0.95f };
-            return addPath(s, n, p, 9); }
-        case '3': {
-            static const float p[] = { 0.08f, 0.12f, 0.20f, 0.045f, 0.34f, 0.04f, 0.43f, 0.12f, 0.44f, 0.26f, 0.36f, 0.40f, 0.22f, 0.46f, 0.36f, 0.51f, 0.45f, 0.64f, 0.44f, 0.82f, 0.34f, 0.94f, 0.20f, 0.96f, 0.08f, 0.88f };
-            return addPath(s, n, p, 13); }
-        case '4': {
-            static const float p[] = { 0.38f, 0.95f, 0.38f, 0.05f, 0.07f, 0.66f, 0.48f, 0.66f };
-            return addPath(s, n, p, 4); }
-        case '5': {
-            static const float p[] = { 0.44f, 0.05f, 0.13f, 0.05f, 0.11f, 0.44f, 0.26f, 0.40f, 0.38f, 0.44f, 0.45f, 0.58f, 0.44f, 0.78f, 0.34f, 0.93f, 0.21f, 0.96f, 0.08f, 0.88f };
-            return addPath(s, n, p, 10); }
-        case '6': {
-            static const float p[] = { 0.42f, 0.10f, 0.30f, 0.04f, 0.18f, 0.10f, 0.10f, 0.28f, 0.08f, 0.52f, 0.09f, 0.74f, 0.16f, 0.90f, 0.27f, 0.96f, 0.39f, 0.91f, 0.45f, 0.74f, 0.42f, 0.56f, 0.31f, 0.45f, 0.18f, 0.46f, 0.09f, 0.58f };
-            return addPath(s, n, p, 14); }
-        case '7': {
-            static const float p[] = { 0.07f, 0.05f, 0.47f, 0.05f, 0.25f, 0.96f };
-            return addPath(s, n, p, 3); }
-        case '8': {
-            static const float p[] = {
-                0.26f, 0.04f, 0.14f, 0.10f, 0.10f, 0.22f, 0.14f, 0.35f, 0.26f, 0.46f, 0.38f, 0.35f, 0.42f, 0.22f, 0.38f, 0.10f, 0.26f, 0.04f,
-                0.26f, 0.46f, 0.12f, 0.56f, 0.08f, 0.72f, 0.12f, 0.88f, 0.26f, 0.96f, 0.40f, 0.88f, 0.44f, 0.72f, 0.40f, 0.56f, 0.26f, 0.46f
-            };
-            return addPath(s, n, p, 18); }
-        case '9': {
-            static const float p[] = { 0.10f, 0.90f, 0.22f, 0.96f, 0.34f, 0.90f, 0.42f, 0.72f, 0.44f, 0.48f, 0.43f, 0.26f, 0.36f, 0.10f, 0.25f, 0.04f, 0.13f, 0.09f, 0.07f, 0.26f, 0.10f, 0.44f, 0.21f, 0.55f, 0.34f, 0.54f, 0.43f, 0.42f };
-            return addPath(s, n, p, 14); }
-        case '.': {
-            static const float p[] = { 0.13f, 0.89f, 0.135f, 0.92f };
-            return addPath(s, n, p, 2); }
-        case '/': {
-            static const float p[] = { 0.07f, 0.98f, 0.43f, 0.02f };
-            return addPath(s, n, p, 2); }
-        case 'b': {
-            static const float p[] = { 0.11f, 0.03f, 0.11f, 0.97f };
-            static const float q[] = { 0.11f, 0.52f, 0.18f, 0.38f, 0.30f, 0.35f, 0.40f, 0.44f, 0.43f, 0.62f, 0.42f, 0.78f, 0.34f, 0.92f, 0.22f, 0.96f, 0.11f, 0.84f };
-            n = addPath(s, n, p, 2);
-            n = addPath(s, n, q, 9);
-            return n; }
-        case 'e': {
-            static const float p[] = { 0.09f, 0.64f, 0.42f, 0.64f, 0.42f, 0.48f, 0.34f, 0.36f, 0.21f, 0.35f, 0.10f, 0.45f, 0.08f, 0.64f, 0.11f, 0.84f, 0.22f, 0.95f, 0.35f, 0.95f, 0.42f, 0.88f };
-            return addPath(s, n, p, 11); }
-        case 'a': {
-            static const float p[] = { 0.41f, 0.37f, 0.41f, 0.97f };
-            static const float q[] = { 0.41f, 0.54f, 0.37f, 0.40f, 0.26f, 0.35f, 0.14f, 0.40f, 0.08f, 0.55f, 0.08f, 0.76f, 0.14f, 0.90f, 0.26f, 0.96f, 0.37f, 0.90f, 0.41f, 0.78f };
-            n = addPath(s, n, p, 2);
-            n = addPath(s, n, q, 10);
-            return n; }
-        case 't': {
-            static const float p[] = { 0.18f, 0.08f, 0.18f, 0.84f, 0.23f, 0.94f, 0.33f, 0.96f };
-            static const float b[] = { 0.05f, 0.35f, 0.32f, 0.35f };
-            n = addPath(s, n, p, 4);
-            n = addPath(s, n, b, 2);
-            return n; }
-        case 'p': {
-            static const float p[] = { 0.11f, 0.37f, 0.11f, 1.18f };
-            static const float q[] = { 0.11f, 0.52f, 0.18f, 0.38f, 0.30f, 0.35f, 0.40f, 0.44f, 0.43f, 0.62f, 0.42f, 0.78f, 0.34f, 0.92f, 0.22f, 0.96f, 0.11f, 0.84f };
-            n = addPath(s, n, p, 2);
-            n = addPath(s, n, q, 9);
-            return n; }
-        case 'm': {
-            static const float p[] = { 0.07f, 0.37f, 0.07f, 0.97f };
-            static const float q[] = { 0.07f, 0.56f, 0.12f, 0.40f, 0.22f, 0.36f, 0.29f, 0.44f, 0.30f, 0.60f, 0.30f, 0.97f };
-            static const float r[] = { 0.30f, 0.56f, 0.36f, 0.40f, 0.46f, 0.36f, 0.53f, 0.44f, 0.54f, 0.60f, 0.54f, 0.97f };
-            n = addPath(s, n, p, 2);
-            n = addPath(s, n, q, 6);
-            n = addPath(s, n, r, 6);
-            return n; }
-        }
-        return 0;
-    }
-
-    CHRONO_HD float charAdvance(int ch)
-    {
-        switch (ch) {
-        case '.': return 0.30f;
-        case '/': return 0.52f;
-        case ' ': return 0.34f;
-        case 't': return 0.46f;
-        case 'e': return 0.56f;
-        case 'a': return 0.56f;
-        case 'm': return 0.68f;
-        case 'b': case 'p': return 0.58f;
-        default: return 0.58f;
+        number(f, floor(count), 0, -8, 26, 20, 2.45f, 44);
+        number(f, p.bpmNow, 0, 48, 26, 20, 2.45f, 42);
+    } else if (p.showQuadText) {
+        // Keep the current beat inside the hub. Other counters share two rows.
+        number(f, progress * 100, 0, 0, -68, 14, 2.1f, 39, true);
+        number(f, index + 1, 0, 0, -15, 30, 4, 36, true);
+        number(f, floor(beat / bar) + 1, 0, -7, 54, 14, 2, 36);
+        layout(f, "/", 4, 54, 14, 2, 8);
+        number(f, beat + 1, 0, 0, 54, 14, 2, 36);
+        // Centre the whole pair, including the slash, as the counts grow.
+        Run &last = f.runs[f.runCount - 1];
+        float width = last.right - last.left;
+        float offset = -(f.runs[f.runCount - 3].left + 7 + width) * .5f;
+        for (int i = f.runCount - 3; i < f.runCount; ++i) {
+            Run &run = f.runs[i];
+            float dx = offset + (i == f.runCount - 1 ? 7 + width : 0);
+            run.left += dx;
+            run.right += dx;
+            for (int j = 0; j < run.count; j++)
+                run.pen[j] += dx;
         }
     }
+    if (f.runCount)
+        r = fmaxf(r, 95);
+    f.radius = r + 2 * f.px;
+    return f;
+}
 
-    CHRONO_HD float stringWidth(const char *str, int n, float H, float spacing)
-    {
-        float w = 0.0f;
-        for (int i = 0; i < n; i++) w += charAdvance(str[i]) * H * spacing;
-        return w - 0.07f * H;
-    }
+CHRONO_HD void paint(RGBA &g, const float *color, float alpha) { over(g, color[0], color[1], color[2], alpha); }
 
-    CHRONO_HD float glyphCov(int ch, float lx, float ly, float H, float stroke, float px)
-    {
-        Seg segs[kMaxSegs];
-        int n = makeGlyph(ch, segs);
-        if (n <= 0) return 0.0f;
-        float u = lx / H, v = ly / H;
-        float r = 0.5f * stroke / H;
-        float pu = px / H;
-        float best = 0.0f;
-        for (int i = 0; i < n; i++) {
-            float ax = segs[i].x1, ay = segs[i].y1, bx = segs[i].x2, by = segs[i].y2;
-            float vx = bx - ax, vy = by - ay;
-            float wx = u - ax, wy = v - ay;
-            float len2 = vx * vx + vy * vy;
-            float t = len2 > 1e-12f ? clampf((wx * vx + wy * vy) / len2, 0.0f, 1.0f) : 0.0f;
-            float qx = u - (ax + t * vx), qy = v - (ay + t * vy);
-            float dist = sqrtf(qx * qx + qy * qy) - r;
-            float cov = clampf(0.5f - dist / pu, 0.0f, 1.0f);
-            if (cov > best) best = cov;
-        }
-        return best;
-    }
-
-    // xLeft / yTop are in design units; yTop is the top of the uppercase box.
-    // pixX / pixY is the design-space position of the pixel being shaded.
-    CHRONO_HD void drawString(RGBA &dst, const char *str, int n, float xLeft, float yTop, float H, float stroke, float spacing,
-                              float cr, float cg, float cb, float alpha, float px, float pixX, float pixY)
-    {
-        float pen = xLeft;
-        for (int i = 0; i < n; i++) {
-            int ch = str[i];
-            if (ch != ' ') {
-                float cov = glyphCov(ch, pixX - pen, pixY - yTop, H, stroke, px);
-                if (cov > 0.0005f) over(dst, cr, cg, cb, alpha * cov);
-            }
-            pen += charAdvance(ch) * H * spacing;
-        }
-    }
-
-    CHRONO_HD void drawStringRight(RGBA &dst, const char *str, int n, float xRight, float yTop, float H, float stroke, float spacing,
-                                   float cr, float cg, float cb, float alpha, float px, float pixX, float pixY)
-    {
-        float w = stringWidth(str, n, H, spacing);
-        drawString(dst, str, n, xRight - w, yTop, H, stroke, spacing, cr, cg, cb, alpha, px, pixX, pixY);
-    }
-
-    CHRONO_HD void drawStringCenter(RGBA &dst, const char *str, int n, float xCenter, float yTop, float H, float stroke, float spacing,
-                                    float cr, float cg, float cb, float alpha, float px, float pixX, float pixY)
-    {
-        float w = stringWidth(str, n, H, spacing);
-        drawString(dst, str, n, xCenter - 0.5f * w, yTop, H, stroke, spacing, cr, cg, cb, alpha, px, pixX, pixY);
-    }
-
-    // Formats a non-negative number with a fixed number of decimals. Returns the length.
-    CHRONO_HD int formatNumber(char *out, float value, int decimals)
-    {
-        if (!(value >= 0.0f)) value = 0.0f;
-        if (value > 9999999.0f) value = 9999999.0f;
-        if (decimals < 0) decimals = 0;
-        if (decimals > 4) decimals = 4;
-        float scale = 1.0f;
-        for (int i = 0; i < decimals; i++) scale *= 10.0f;
-        float rounded = floorf(value * scale + 0.5f);
-        float ipf = floorf(rounded / scale);
-        int frac = (int)(rounded - ipf * scale + 0.5f);
-        int iv = (int)ipf;
-        char tmp[16];
-        int tn = 0;
-        if (iv <= 0) { tmp[tn++] = '0'; }
-        else {
-            while (iv > 0 && tn < 12) { tmp[tn++] = (char)('0' + (iv % 10)); iv /= 10; }
-        }
-        int len = 0;
-        for (int i = tn - 1; i >= 0; i--) out[len++] = tmp[i];
-        if (decimals > 0) {
-            out[len++] = '.';
-            char fd[6];
-            for (int i = 0; i < decimals; i++) { fd[i] = (char)('0' + (frac % 10)); frac /= 10; }
-            for (int i = decimals - 1; i >= 0; i--) out[len++] = fd[i];
-        }
-        out[len] = 0;
-        return len;
-    }
-
-    // ---------------------------------------------------------------- main shading
-
-    CHRONO_HD RGBA shadePixel(const RenderParams &P, float bx, float by, RGBA src)
-    {
-        // Buffer pixel -> layer coordinates -> design coordinates.
-        float lx = P.originX + (bx + 0.5f) * P.pixelToLayer;
-        float ly = P.originY + (by + 0.5f) * P.pixelToLayer;
-        float minDim = P.layerW < P.layerH ? P.layerW : P.layerH;
-        float S = P.scale * minDim / 250.0f;
-        if (S < 1e-4f) S = 1e-4f;
-        float cx = P.centerX * P.layerW;
-        float cy = P.centerY * P.layerH;
-        float x = (lx - cx) / S;
-        float y = (ly - cy) / S;
-        float px = P.pixelToLayer / S;
-        if (px < 1e-4f) px = 1e-4f;
-
-        float d = sqrtf(x * x + y * y);
-        float ang = atan2f(x, -y) / CHRONO_DEG;          // clockwise from up, -180..180
-        if (ang < 0.0f) ang += 360.0f;
-
-        float mBeats = P.beatsPerMeasure > 0.5f ? P.beatsPerMeasure : 1.0f;
-        float beatLevel = P.beatLevel;
-        float bp = P.beatPos;
-        float beatInMeasure = modPos(bp, mBeats);
-        float progress = beatInMeasure / mBeats;   // 0..1 through the measure
-        float beatFrac = fracf(bp);                // 0..1 through the beat
-        float longAng = 360.0f * beatFrac;
-        float shortAng = 360.0f * bp * beatLevel / (4.0f * mBeats);
-
-        RGBA g; g.r = 0.0f; g.g = 0.0f; g.b = 0.0f; g.a = 0.0f;
-
-        // ---------------- Backdrop ----------------
-        if (P.backdropMode == 1) {
-            float cov = discCov(d, P.backdropRadius, px, px);
-            over(g, P.baseColor[0], P.baseColor[1], P.baseColor[2], P.backdropOpacity * cov);
-        } else if (P.backdropMode == 2) {
-            over(g, P.baseColor[0], P.baseColor[1], P.baseColor[2], P.backdropOpacity);
-        }
-
-        // ---------------- Clock face ----------------
-        if (P.showPulse) {
-            float inner = P.ringOuter - P.ringWidth;
-            float cov = bandCov(d, inner, P.ringOuter, P.ringFeather, px);
-            if (cov > 0.0005f) {
-                float fade = powf(clampf(1.0f - beatFrac, 0.0f, 1.0f), P.pulseFadePower);
-                float pulseA = fade > P.ringBaseOpacity ? fade : P.ringBaseOpacity;
-                int bi = (int)floorf(beatInMeasure + 1e-4f);
-                bool accent = (bi == 0);
-                float cr = accent ? P.accentColor[0] : P.contrastColor[0];
-                float cg = accent ? P.accentColor[1] : P.contrastColor[1];
-                float cb = accent ? P.accentColor[2] : P.contrastColor[2];
-                over(g, cr, cg, cb, cov * pulseA);
-            }
-        }
-
-        // Sweep trail behind the long hand.
-        if (P.showTrail) {
-            float delta = longAng - ang;
-            if (delta < 0.0f) delta += 360.0f;
-            if (delta < P.trailLength) {
-                float cR = bandCov(d, P.longInner, P.longOuter, 3.5f, px);
-                if (cR > 0.0005f) {
-                    float t = delta / P.trailLength;
-                    float fade = powf(clampf(1.0f - t, 0.0f, 1.0f), P.trailFade);
-                    over(g, P.accentColor[0], P.accentColor[1], P.accentColor[2], cR * fade * P.trailOpacity);
-                }
-            }
-        }
-
-        // Guide ticks (cardinal lines + substep ticks).
-        if (P.showTicks) {
-            float tickA = 0.95f;
-            for (int k = 0; k < 4; k++) {
-                float ddx, ddy;
-                dirCW((float)k * 90.0f, ddx, ddy);
-                float cov = capsuleCov(x, y, 0.0f, 0.0f, ddx * (P.ringOuter + 3.0f), ddy * (P.ringOuter + 3.0f), 1.2f, px);
-                if (cov > 0.0005f) over(g, P.contrastColor[0], P.contrastColor[1], P.contrastColor[2], cov * tickA);
-            }
-            int steps = (int)floorf(P.subSteps + 0.5f);
-            if (steps < 1) steps = 1;
-            int base = (int)floorf(mBeats + 0.5f);
-            if (base < 1) base = 1;
-            int numLines = base * steps;
-            if (numLines <= 128) {
-                for (int i = 0; i < numLines; i++) {
-                    if ((i % steps) == 0) continue;
-                    float a = (float)i * 360.0f / (float)numLines;
-                    float ddx, ddy;
-                    dirCW(a, ddx, ddy);
-                    float r0 = P.ringOuter - 7.0f, r1 = P.ringOuter + 4.5f;
-                    float cov = capsuleCov(x, y, ddx * r0, ddy * r0, ddx * r1, ddy * r1, 0.9f, px);
-                    if (cov > 0.0005f) over(g, P.contrastColor[0], P.contrastColor[1], P.contrastColor[2], cov * 0.85f);
-                }
-            }
-        }
-
-        // Clock hands.
-        if (P.showHands) {
-            // Long hand: thin bar, one revolution per beat.
-            {
-                float ddx, ddy;
-                dirCW(longAng, ddx, ddy);
-                float hw = 0.5f * P.longWidth;
-                float r0 = P.longInner + hw, r1 = P.longOuter - hw;
-                float cov = capsuleCov(x, y, ddx * r0, ddy * r0, ddx * r1, ddy * r1, hw, px);
-                if (cov > 0.0005f) over(g, P.accentColor[0], P.accentColor[1], P.accentColor[2], cov);
-            }
-            // Short hand: tapered wedge, one revolution per measure.
-            {
-                float ddx, ddy, tx, ty;
-                dirCW(shortAng, ddx, ddy);
-                tx = -ddy; ty = ddx; // tangent (clockwise)
-                float u = x * tx + y * ty;
-                float r = x * ddx + y * ddy;
-                float span = P.shortOuter - P.shortInner;
-                if (span > 0.001f && r > P.shortInner - px * 2.0f && r < P.shortOuter + px * 2.0f) {
-                    float t = clampf((r - P.shortInner) / span, 0.0f, 1.0f);
-                    float halfW = 0.5f * P.shortWidth * (1.0f - P.shortTaper * t);
-                    float slope = 0.5f * P.shortWidth * P.shortTaper / span;
-                    float dSide = (halfW - fabsf(u)) / sqrtf(1.0f + slope * slope);
-                    float dRad = (r - P.shortInner) < (P.shortOuter - r) ? (r - P.shortInner) : (P.shortOuter - r);
-                    float cov = clampf((dSide < dRad ? dSide : dRad) / px + 0.5f, 0.0f, 1.0f);
-                    if (cov > 0.0005f) over(g, P.accentColor[0], P.accentColor[1], P.accentColor[2], cov);
-                }
+CHRONO_HD float lettering(const Frame &f, float x, float y) {
+    float best = 0;
+    for (int i = 0; i < f.runCount; ++i) {
+        const Run &run = f.runs[i];
+        float pad = .5f * (run.stroke + f.px);
+        float v = y - run.top;
+        if (v < -pad || v > 1.2f * run.height + pad || x < run.left - pad || x > run.right + pad)
+            continue;
+        for (int j = 0; j < run.count; ++j) {
+            float u = x - run.pen[j];
+            if (u < -pad)
+                break;
+            if (u > .62f * run.height + pad)
+                continue;
+            const Glyph &glyph = font[run.ids[j]];
+            float unit = run.height * .005f;
+            for (int k = 0; k < glyph.count; ++k) {
+                Stroke s = glyph.strokes[k];
+                float a = s.y * unit, b = s.v * unit;
+                if (v < fminf(a, b) - pad || v > fmaxf(a, b) + pad)
+                    continue;
+                best = fmaxf(best, capsuleCov(u, v, s.x * unit, a, s.u * unit, b, .5f * run.stroke, f.px));
             }
         }
-
-        // ---------------- Quadrant dial (Sound Sync) ----------------
-        if (P.showQuad) {
-            float R = P.quadRadius;
-            float lw = P.quadLineWidth;
-            float handDeg = 360.0f * progress;
-            int q = (int)floorf(progress * 4.0f);
-            if (q < 0) q = 0; if (q > 3) q = 3;
-            // wedge
-            if (handDeg > (float)q * 90.0f + 0.02f) {
-                float wc = sectorCov(x, y, (float)q * 90.0f, handDeg, R, px, px);
-                if (wc > 0.0005f)
-                    over(g, P.qColors[q][0], P.qColors[q][1], P.qColors[q][2], wc * P.quadWedgeOpacity);
-            }
-            // circle outline
-            {
-                float cov = bandCov(d, R - lw, R, px, px);
-                if (cov > 0.0005f) over(g, P.textColor[0], P.textColor[1], P.textColor[2], cov * 0.92f);
-            }
-            // 4 cardinal ticks
-            for (int k = 0; k < 4; k++) {
-                float ddx, ddy;
-                dirCW((float)k * 90.0f, ddx, ddy);
-                float r0 = R - P.quadTickLen, r1 = R;
-                float cov = capsuleCov(x, y, ddx * r0, ddy * r0, ddx * r1, ddy * r1, 1.7f, px);
-                if (cov > 0.0005f) over(g, P.textColor[0], P.textColor[1], P.textColor[2], cov * 0.95f);
-            }
-            // 4 diagonal ticks
-            for (int k = 0; k < 4; k++) {
-                float ddx, ddy;
-                dirCW(45.0f + (float)k * 90.0f, ddx, ddy);
-                float r0 = R - P.quadTickLen * 0.92f, r1 = R;
-                float cov = capsuleCov(x, y, ddx * r0, ddy * r0, ddx * r1, ddy * r1, 1.1f, px);
-                if (cov > 0.0005f) over(g, P.textColor[0], P.textColor[1], P.textColor[2], cov * 0.60f);
-            }
-            // rotating hand line
-            {
-                float ddx, ddy;
-                dirCW(handDeg, ddx, ddy);
-                float cov = capsuleCov(x, y, 0.0f, 0.0f, ddx * (R - 0.5f), ddy * (R - 0.5f), 0.5f * P.quadHandWidth, px);
-                if (cov > 0.0005f) over(g, P.textColor[0], P.textColor[1], P.textColor[2], cov * 0.97f);
-            }
-        }
-
-        // ---------------- Text: clock (clk) ----------------
-        float tr = P.textColor[0], tg = P.textColor[1], tb = P.textColor[2];
-        if (P.showClockText) {
-            char buf[24];
-            // Big beat-in-measure readout (right aligned, ending at x=44).
-            {
-                float shortMod = modPos(shortAng, 360.0f);
-                float readout = (shortMod / 360.0f) * floorf(mBeats);
-                int len = formatNumber(buf, readout, P.beatDecimals);
-                drawStringRight(g, buf, len, 44.0f, -5.0f - 32.0f, 32.0f, 4.5f, 1.08f, tr, tg, tb, 1.0f, px, x, y);
-            }
-            if (P.showLabels) {
-                char slash = '/';
-                drawStringRight(g, &slash, 1, 59.0f, -6.0f - 22.0f, 22.0f, 3.1f, 1.0f, tr, tg, tb, 1.0f, px, x, y);
-                char mbuf[16];
-                int mlen = formatNumber(mbuf, floorf(mBeats + 0.5f), 0);
-                drawStringRight(g, mbuf, mlen, 78.0f, -6.0f - 22.0f, 22.0f, 3.1f, 1.0f, tr, tg, tb, 1.0f, px, x, y);
-                static const char kBeat[] = { 'b', 'e', 'a', 't' };
-                static const char kBpm[] = { 'b', 'p', 'm' };
-                drawStringRight(g, kBeat, 4, -9.0f, 19.0f - 14.0f, 14.0f, 1.65f, 1.05f, tr, tg, tb, 1.0f, px, x, y);
-                drawStringRight(g, kBpm, 3, 57.0f, 19.0f - 14.0f, 14.0f, 1.65f, 1.05f, tr, tg, tb, 1.0f, px, x, y);
-            }
-            // Bottom numbers: total beats and BPM.
-            {
-                char buf2[24];
-                float totalBeat = floorf(bp * beatLevel / 4.0f + 1e-4f);
-                int len = formatNumber(buf2, totalBeat, 0);
-                drawStringRight(g, buf2, len, -8.0f, 51.0f - 23.0f, 23.0f, 2.7f, 1.08f, tr, tg, tb, 1.0f, px, x, y);
-                float bpm = P.bpmNow > 0.0f ? P.bpmNow : 0.0f;
-                len = formatNumber(buf2, floorf(bpm + 0.5f), 0);
-                drawStringRight(g, buf2, len, 57.0f, 51.0f - 23.0f, 23.0f, 2.7f, 1.08f, tr, tg, tb, 1.0f, px, x, y);
-            }
-        }
-
-        // ---------------- Text: quadrant dial (Sound Sync) ----------------
-        if (P.showQuadText) {
-            char buf[24];
-            // Top: measure progress 0-100.
-            {
-                int len = formatNumber(buf, floorf(progress * 100.0f + 0.5f), 0);
-                drawStringCenter(g, buf, len, 0.0f, -63.0f - 21.0f, 21.0f, 3.9f, 1.14f, tr, tg, tb, 1.0f, px, x, y);
-            }
-            // Center: percentage at the start of the current beat.
-            {
-                float v = floorf(beatInMeasure + 1e-4f) / mBeats * 100.0f;
-                int len = formatNumber(buf, v, 0);
-                drawStringCenter(g, buf, len, 0.0f, 16.0f - 25.0f, 25.0f, 4.3f, 1.08f, tr, tg, tb, 1.0f, px, x, y);
-            }
-            // Bottom-left upper: total beat count (+1).
-            {
-                int len = formatNumber(buf, floorf(bp + 1e-4f) + 1.0f, 0);
-                drawStringRight(g, buf, len, -12.0f, 80.0f - 23.0f, 23.0f, 3.4f, 1.06f, tr, tg, tb, 1.0f, px, x, y);
-            }
-            // Bottom-left lower: measure count (+1).
-            {
-                int len = formatNumber(buf, floorf(bp / mBeats + 1e-4f) + 1.0f, 0);
-                drawStringRight(g, buf, len, -12.0f, 116.0f - 21.0f, 21.0f, 3.0f, 1.06f, tr, tg, tb, 1.0f, px, x, y);
-            }
-            // Bottom-right big: beat within the measure (1-based).
-            {
-                float v = floorf(beatInMeasure + 1e-4f) + 1.0f;
-                int len = formatNumber(buf, v, 0);
-                drawStringCenter(g, buf, len, 39.0f, 110.0f - 44.0f, 44.0f, 5.9f, 1.06f, tr, tg, tb, 1.0f, px, x, y);
-            }
-        }
-
-        // Master opacity.
-        float op = clampf(P.opacity, 0.0f, 1.0f);
-        if (op < 1.0f) { g.r *= op; g.g *= op; g.b *= op; g.a *= op; }
-
-        RGBA out;
-        if (P.overSource) {
-            out = overPremul(g, src);
-        } else {
-            out = g;
-        }
-        out.r = clampf(out.r, 0.0f, 1.0f);
-        out.g = clampf(out.g, 0.0f, 1.0f);
-        out.b = clampf(out.b, 0.0f, 1.0f);
-        out.a = clampf(out.a, 0.0f, 1.0f);
-        return out;
     }
+    return best;
+}
 
+CHRONO_HD float side(Vector v, float x, float y) { return v.x * y - v.y * x; }
+CHRONO_HD float along(Vector v, float x, float y) { return v.x * x + v.y * y; }
+
+CHRONO_HD RGBA shadePixel(const Frame &f, float bx, float by, RGBA src) {
+    const RenderParams &p = f.p;
+    RGBA g = {};
+    if (!p.overSource)
+        src = g;
+    if (p.opacity <= 0 || p.scale <= 0)
+        return src;
+    float tx = (p.originX + (bx + .5f) * p.pixelToLayer - p.centerX * p.layerW) * f.invScale;
+    float y = (p.originY + (by + .5f) * p.pixelToLayerY - p.centerY * p.layerH) * f.invScale;
+    float x = p.reverse ? -tx : tx, px = f.px;
+    float d2 = x * x + y * y;
+    if (p.backdropMode == 2)
+        paint(g, p.baseColor, p.backdropOpacity);
+    if (d2 <= f.radius * f.radius) {
+        float d = sqrtf(d2), ax = fabsf(x), ay = fabsf(y);
+        float major = fmaxf(ax, ay), minor = fminf(ax, ay);
+        if (p.backdropMode == 1)
+            paint(g, p.baseColor, p.backdropOpacity * discCov(d, p.backdropRadius, px, px));
+        if (p.showPulse && p.ringWidth > 0) {
+            float a = bandCov(d, p.ringOuter - p.ringWidth, p.ringOuter, p.ringFeather, px);
+            paint(g, f.downbeat ? p.accentColor : p.contrastColor, a * f.pulse);
+        }
+        float u = side(f.hand, x, y), v = along(f.hand, x, y);
+        if (p.showTrail && p.trailLength > 0 && p.trailOpacity > 0 && (u <= 0 || p.trailLength > 180)) {
+            float a = bandCov(d, p.longInner, p.longOuter, 3.5f, px);
+            if (a > 0) {
+                float delta = atan2f(-u, v) / CHRONO_DEG;
+                if (delta < 0)
+                    delta += 360;
+                if (delta < p.trailLength)
+                    paint(g, p.accentColor, a * p.trailOpacity * powf(1 - delta / p.trailLength, p.trailFade));
+            }
+        }
+        if (p.showTicks) {
+            if (minor < 1.2f + px && (!f.runCount || d > (p.showClockText ? 52 : 80)))
+                paint(g, p.contrastColor, .95f * capsuleCov(major, minor, 0, 0, p.ringOuter + 3, 0, 1.2f, px));
+            // Only the closest radial tick can contribute at normal spacing.
+            if (d > p.ringOuter - 12.5f - px && d < p.ringOuter + 6 + px) {
+                float pos = atan2f(x, -y) * (f.lines / 6.28318530718f);
+                int tick = (int)floorf(pos + .5f);
+                bool primary = tick % f.steps == 0;
+                float da = (pos - tick) * (6.28318530718f / f.lines);
+                float a = capsuleCov(d * cosf(da), d * sinf(da), p.ringOuter - (primary ? 11 : 7), 0,
+                                     p.ringOuter + 4.5f, 0, primary ? 1.45f : .9f, px);
+                paint(g, p.contrastColor, a * (primary ? 1 : .85f));
+            }
+        }
+        if (p.showHands) {
+            float hw = .5f * p.longWidth;
+            if (fabsf(u) < hw + px && hw > 0 && p.longOuter > p.longInner) {
+                hw = fminf(hw, (p.longOuter - p.longInner) * .5f);
+                paint(g, p.accentColor, capsuleCov(v, u, p.longInner + hw, 0, p.longOuter - hw, 0, hw, px));
+            }
+            float r = along(f.small, x, y);
+            float edge = fminf(r - p.shortInner, p.shortOuter - r);
+            float span = p.shortOuter - p.shortInner;
+            if (span > 0 && edge > -px && p.shortWidth > 0) {
+                float slope = .5f * p.shortWidth * p.shortTaper / span;
+                float w = .5f * p.shortWidth - slope * (r - p.shortInner);
+                float dist = (w - fabsf(side(f.small, x, y))) / sqrtf(1 + slope * slope);
+                paint(g, p.accentColor, fminf(edge, dist) / px + .5f);
+            }
+        }
+        if (p.showQuad && d < p.quadRadius + px + 2 + p.quadHandWidth) {
+            float radius = p.quadRadius;
+            float a = side(f.dial, x, y), b = along(f.dial, x, y);
+            if (f.progress > f.quadrant * .25f) {
+                float edge = fminf(side(f.start, x, y), -a);
+                paint(g, p.qColors[f.quadrant],
+                      p.quadWedgeOpacity * discCov(d, radius, px, px) * clampf(.5f + edge / px, 0, 1));
+            }
+            if (p.quadLineWidth > 0)
+                paint(g, p.textColor, .92f * bandCov(d, radius - p.quadLineWidth, radius, px, px));
+            if (d > radius - p.quadTickLen - 2 - px) {
+                paint(g, p.textColor,
+                      .95f * capsuleCov(major, minor, radius - p.quadTickLen, 0, radius, 0, 1.7f, px));
+                paint(g, p.textColor,
+                      .6f * capsuleCov((ax + ay) * .70710678f, (ax - ay) * .70710678f,
+                                       radius - .92f * p.quadTickLen, 0, radius, 0, 1.1f, px));
+            }
+            if (p.quadHandWidth > 0)
+                paint(g, p.textColor,
+                      .97f * capsuleCov(b, a, 0, 0, radius - .5f, 0, .5f * p.quadHandWidth, px));
+        }
+        if (f.runCount && p.showQuadText && !p.showClockText && p.showQuad)
+            paint(g, p.baseColor, discCov(d, 22, px, px));
+        if (f.runCount && ax < 85 + px && ay < 80 + px)
+            paint(g, p.textColor, lettering(f, tx, y));
+    }
+    float op = clampf(p.opacity, 0, 1);
+    return overPremul({g.r * op, g.g * op, g.b * op, g.a * op}, src);
+}
 } // namespace chrono
-
