@@ -17,7 +17,7 @@ jobs:
         run: |
           node tools/test_midi.js || exit /b 1
           python tools/package.py --jsx-only || exit /b 1
-          node tools/test_import.js "dist/ChronoBeat MIDI.jsx" || exit /b 1
+          node tools/test_import.js "dist/ChronoBeat.jsx" || exit /b 1
 
       - name: Build standalone CPU renderer
         shell: cmd

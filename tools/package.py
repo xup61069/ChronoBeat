@@ -13,22 +13,25 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--jsx-only", action="store_true")
 args = parser.parse_args()
 
-jsx = out / "ChronoBeat MIDI.jsx"
+jsx = out / "ChronoBeat.jsx"
 body = (root / "scripts" / jsx.name).read_text(encoding="utf-8-sig")
-include = '#include "midi.jsxinc"'
-if body.count(include) != 1:
-    raise ValueError("Missing MIDI parser include")
-source = (root / "scripts/midi.jsxinc").read_text(encoding="utf-8-sig")
-jsx.write_text(body.replace(include, source), encoding="utf-8-sig")
+for name in ("midi.jsxinc", "chronobeat_core.jsxinc"):
+    include = f'#include "{name}"'
+    if body.count(include) != 1:
+        raise ValueError(f"Missing include: {name}")
+    body = body.replace(include, (root / "scripts" / name).read_text(encoding="utf-8-sig"))
+jsx.write_text(body, encoding="utf-8-sig")
 print(jsx)
 if args.jsx_only:
     sys.exit(0)
 
 subprocess.run([sys.executable, "tools/build_hotfx.py"], cwd=root, check=True)
-git_files = subprocess.check_output(["git", "ls-files", "-z"], cwd=root).decode("utf-8")
-files = [root / f for f in git_files.split("\0") if f]
+git_files = subprocess.check_output(
+    ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=root
+).decode("utf-8")
+files = [root / f for f in git_files.split("\0") if f and (root / f).exists()]
 files += [jsx, out / "ChronoBeat.aex", out / "chronobeat_v2.cpp"]
-archive = out / "ChronoBeat-2.1.0-win64.zip"
+archive = out / "ChronoBeat-2.2.0-win64.zip"
 with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
     for file in files:
         z.write(file, file.relative_to(root))

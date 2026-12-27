@@ -1,4 +1,4 @@
-# ChronoBeat 2.1
+# ChronoBeat 2.2
 
 [English](docs/README.en.md) · Windows x64 · After Effects 原生外掛與 HotFX 模組
 
@@ -30,15 +30,27 @@
 從 [GitHub Releases](https://github.com/xup61069/ChronoBeat/releases/latest) 下載並解壓縮 Windows 套件。外掛與單檔腳本在套件的 `dist/` 下，GitHub 自動產生的原始碼壓縮檔不含編譯成品。
 
 - **原生版**支援 CUDA、AE 多執行緒 CPU、8／16／32 bpc 與變速 BPM。先備份舊版到外掛目錄之外，將 `dist/ChronoBeat.aex` 放入 AE 的 `Support Files/Plug-ins/ChronoBeat/`，下次啟動後選擇「效果 → 產生（Generate）→ ChronoBeat」。避免同時安裝兩份。要復原時關閉 AE 並換回備份。
+- **整合面板**把 Beat Grid 與 MIDI 匯入合併成單一 ScriptUI 面板。將 `dist/ChronoBeat.jsx` 放入 `Support Files/Scripts/ScriptUI Panels/`，重新啟動 AE 後從「視窗 → ChronoBeat · Beat Grid + MIDI」開啟。舊版 `BeatGrid.jsx` 與 `ChronoBeat MIDI.jsx` 可先備份再移出選單，只需要這一個入口。
 - **HotFX 版**適合直接切換 Style 與調整音量反應。以 HotFX MCP 的 `write_module` 載入完整 `dist/chronobeat_v2.cpp`，名稱用 `chronobeat_v2`，檢查成功後選取圖層並執行 `apply_module`。啟用 Audio Pulse 再選 Audio Source，以 40 ms 音量均方根控制縮放。BPM 仍需手動設定。此版以 CPU 平行算圖，使用當前 BPM 乘時間，變速請選原生版。
 - **舊專案**沿用 `ChronoBeat BPM Clock` 和原有 60 個參數及群組識別碼。新版修正了字形、刻度、負時間、讀數排列和 HDR 合成，成像會有差異。兩組讀數都開啟時只顯示 Clock。建議先用專案副本檢查。HotFX 是獨立效果，無法接手原生版的關鍵影格。
 
-## 匯入 MIDI（原生版）
+## 整合面板：Beat Grid + MIDI
 
-1. 開啟合成，選「檔案 → 指令碼 → 執行指令碼檔案」，選擇 `dist/ChronoBeat MIDI.jsx`。也可以先把這個單檔複製到 AE 的 `Support Files/Scripts/`，重新啟動後直接從指令碼選單執行。
-2. 選擇 `.mid` 或 `.midi`。預覽長度、拍號和變速次數後，將 MIDI 時間零點對齊合成起點或目前時間。曲首休止會保留。
+面板只有一個「套用至目前合成」按鈕，依目前分頁產生同一份時間表，也可同時建立 ChronoBeat 視覺圖層：
+
+- **手動節拍**：輸入 BPM、拍號分子與分母、Swing（50–75%），或連續點擊 **Tap Tempo** 取平均。格線可選每拍、每小節或每拍細分（最多 12 等分），範圍可對齊合成起點、目前時間或工作區，結尾可選合成或工作區結尾。
+- **格線圖層**：可建立時間軸標記（拍號／拍點／細分編號與長度），以及三組關鍵影格：`Position`、`Anchor Point` 與 `Beat Position` 滑桿。位置與滑桿數值沿整首曲子累積，適合銜接後續動畫；需要吸附時間軸時可顯示關鍵影格與標記。
+- **MIDI 檔案**：載入標準 MIDI 0／1，讀取完整速度與拍號曲線，直接在同一面板選擇音符標記篩選與對齊方式。
+- **同步視覺**：勾選「同時建立 ChronoBeat 視覺」後，格線與七種 ChronoBeat 樣式（Clock、Sound Sync、Hybrid、Timeline、Orbit、Bounce、Pendulum）共用相同速度、拍號、Swing、起點與 MIDI 對應。建立過程在同一次 Undo，失敗時會清除本次已建立的圖層；缺少原生外掛也會顯示原因。
+
+舊版 Beat Grid 固定 4/4 且只有單一速度，標記與關鍵影格間隔也不一致。新版重新計算小節、複合拍、變拍與 Swing 位置；舊版 Beat Grid 1.2.4 可由使用者自己的下載備份復原。
+
+## 匯入 MIDI（整合面板）
+
+1. 開啟合成，從「視窗 → ChronoBeat · Beat Grid + MIDI」開啟面板，切換到「MIDI 檔案」分頁。也可用「檔案 → 指令碼 → 執行指令碼檔案」直接執行 `dist/ChronoBeat.jsx`。
+2. 點「載入 MIDI…」選擇 `.mid` 或 `.midi`。預覽長度、拍號和變速次數後，在面板下方把時間零點對齊合成起點、目前時間或工作區起點。曲首休止會保留。
 3. 可選擇將 Note On 寫成圖層標記，依音軌、通道、音高篩選。例如通道 10、音高 36 可擷取示範檔中的小節重拍。同一時間的音符合併為一個標記，最多 5000 個。
-4. 點「新增節拍圖層」。腳本會新建合成尺寸的透明背景節拍圖層，保留既有圖層，整次匯入可一次復原。超出合成的事件會截掉，提早結束則沿用最後速度與拍號。
+4. 選擇格線單位與是否同時建立視覺，點「套用至目前合成」。面板會新建格線圖層（可加上音符標記）及所選 ChronoBeat 視覺圖層，保留既有圖層，整次作業可一次復原。超出合成的事件會截掉，MIDI 提早結束則沿用最後速度與拍號。
 
 試用 [Mixed-Meter.mid](demo/Mixed-Meter.mid) 時請用至少 8 秒的合成。從合成起點匯入後，可核對以下位置。
 
@@ -161,7 +173,7 @@ build\render_test.exe --test
 build\render_test.exe --bench
 node tools\test_midi.js
 python tools\package.py --jsx-only
-node tools\test_import.js "dist\ChronoBeat MIDI.jsx"
+node tools\test_import.js "dist\ChronoBeat.jsx"
 python tools\package.py
 ```
 

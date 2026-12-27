@@ -1,4 +1,4 @@
-# ChronoBeat 2.1
+# ChronoBeat 2.2
 
 [繁體中文與參數表](../README.md) · Windows x64
 
@@ -14,11 +14,15 @@
 
 **Native plug-in** — Back up the previous version outside the plug-in folders. Install one copy of `dist/ChronoBeat.aex` under `Support Files/Plug-ins/ChronoBeat/` and restart AE when ready. Choose **Effect → Generate → ChronoBeat**. The match name and original parameter IDs remain stable. Test on a project copy as ticks, type, counters and HDR compositing have changed. Clock takes priority when both readouts are on. The bundled demo and presets are from v1.
 
+**Unified panel** — Install `dist/ChronoBeat.jsx` under `Support Files/Scripts/ScriptUI Panels/` and reopen AE. Open **Window → ChronoBeat · Beat Grid + MIDI**. This single entry replaces the separate Beat Grid and MIDI scripts after you back up and remove them from the Scripts folders.
+
 Set BPM, adjust Beat Offset in beats, then enable Animated BPM for tempo ramps. Integration uses eight samples per key interval or up to 8192 midpoint samples for unkeyed and densely keyed curves. Rapid expressions may drift. Reverse mirrors the dial while keeping type readable. Swing places the offbeat at 50–75% of the beat. Sound Sync shows bar progress, current beat and bar / cumulative beat.
 
 **Meter** — Set Beats per Measure to 1–32 and Beat Unit to a denominator from 1 to 64 in powers of two. BPM counts quarter notes. A 6/8 bar at 120 BPM takes 1.5 seconds, with six eighth-note pulses. Use Hold keys starting at time zero for manual meter changes. A new meter starts a new bar. Legacy preserves Beat Level behavior.
 
-**Import MIDI (native only)** — In an open comp use File → Scripts → Run Script File and choose `dist/ChronoBeat MIDI.jsx`. Select a format 0/1 PPQ file, align its start to zero or the playhead and optionally filter note markers by track, channel and pitch. The importer adds a new layer in one undo group. Try [Mixed-Meter.mid](../demo/Mixed-Meter.mid) in an eight-second composition. It changes from 3/4 to 6/8, 7/8 and 5/4 at 0, 1.5, 3 and 4.4 seconds. Use MIDI Map reads the linear total-beat curve and held meter anchors. To drive timing manually, turn it off. The final tempo continues to the end of the composition. Import does not synthesize audio. Limits are 16 MiB, 500,000 note starts, 100,000 meter/tempo events and 5,000 markers. Format 2 and SMPTE timing are unsupported.
+**Beat Grid and MIDI** — The integrated panel has a manual tab and a MIDI tab sharing the range and Apply button. Manual timing accepts BPM, tap tempo, a 1–32 numerator, a beat denominator, swing 50–75%, and subdivision up to 12. Align the range to composition start, the playhead, or the work area. The guide layer can contain labeled markers and linear Position, Anchor Point and Beat Position keyframes across the whole range. The MIDI tab loads a format 0/1 PPQ file and reads tempo and meter changes until the composition ends. Both tabs can add the selected ChronoBeat visual style in the same undo group. The guide, audio markers and visual share the same timing map; failures remove layers created by that attempt.
+
+Try [Mixed-Meter.mid](../demo/Mixed-Meter.mid) in an eight-second composition. It changes from 3/4 to 6/8, 7/8 and 5/4 at 0, 1.5, 3 and 4.4 seconds. Use MIDI Map reads the linear total-beat curve and held meter anchors. To drive timing manually, turn it off. MIDI import does not synthesize audio. Limits are 16 MiB, 500,000 note starts, 100,000 meter/tempo events and 5,000 markers. Format 2 and SMPTE timing are unsupported.
 
 **HotFX** — Run `python tools/build_hotfx.py` and send the complete `dist/chronobeat_v2.cpp` to HotFX MCP write_module as chronobeat_v2. Check the result and apply to selected layers. Choose a style, raise Audio Pulse and select Audio Source for RMS-driven scale. Set BPM manually. This parallel CPU edition assumes a fixed tempo.
 
