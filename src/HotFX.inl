@@ -117,7 +117,7 @@ HOTFX_EXPORT int hotfx_render2(const HotFXContext2 *ctx) {
     p.showClockText = mode == 2;
     p.showQuadText = mode == 3;
     p.showLabels = 1;
-    p.beatDecimals = 2;
+    p.beatDecimals = 1;
     const auto frame = chrono::prepare(p);
     HotFXParallel(ctx, ctx->height, [&](int begin, int end) {
         for (int y = begin; y < end; y++) {

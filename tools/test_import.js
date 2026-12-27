@@ -80,12 +80,22 @@ for (const denominator of [1, 2, 4, 8, 16, 32, 64]) {
         const events = plan.events;
         assert.ok(events.length >= numerator);
         assert.equal(events[0].time, 0.125);
-        assert.equal(events[0].label, 'Beat 1.1');
+        assert.equal(events[0].label, '1.1');
         near(events[numerator].time, 0.125 + numerator * beat);
         assert.equal(events[numerator].bar, 1);
-        assert.equal(events[numerator].label, 'Beat 2.1');
+        assert.equal(events[numerator].label, '2.1');
         assert.ok(events[events.length - 1].time < 0.125 + end);
         assert.ok(plan.bars.length >= 2);
+        const simulated = {duration: end, notes: [], segments: [
+            {seconds: 0, total: 0, beat: 0, bar: 0, bpm: 120, numerator, denominator}
+        ]};
+        near(core.midiBarEnd(simulated, 2), 2 * beat * numerator);
+        near(core.detectBpmFromMarkers([0, beat, 2 * beat], denominator).bpm, 120);
+        const fromMidi = core.midiPlan(simulated, {start: 0.125, end: 0.125 + end, subdivisions: 12}, 'Beats', null);
+        assert.deepEqual(arr(fromMidi.events).map(e => e.label), arr(events).map(e => e.label));
+        const clicks = clickMod.buildEvents(fromMidi, {phraseAccent: false});
+        assert.equal(clicks[numerator].role, 'bar');
+        near(clicks[numerator].time, events[numerator].time);
     }
 }
 
@@ -94,14 +104,14 @@ const bars = core.manualPlan({
     swing: 50, start: 0, end: 3
 }, 'Bars');
 assert.deepEqual(arr(bars.events).map(e => e.time), [0, 1.75]);
-assert.deepEqual(arr(bars.events).map(e => e.label), ['Bar 1 · 7/8', 'Bar 2 · 7/8']);
+assert.deepEqual(arr(bars.events).map(e => e.label), ['1', '2']);
 
 const sub = core.manualPlan({
     bpm: 120, numerator: 4, denominator: 4, subdivisions: 2,
     swing: 66.6667, start: 0, end: 1
 }, 'Subdivisions');
 assert.deepEqual(arr(sub.events).map(e => e.time), [0, 0.3333335, 0.5, 0.8333335]);
-assert.equal(sub.events[1].label, 'Bar 1 · Beat 1 · 2/2');
+assert.equal(sub.events[1].label, '1.1.2');
 assert.deepEqual(arr(sub.events).map(e => e.total), [0, 0.5, 1, 1.5]);
 
 for (const bad of [
@@ -151,8 +161,7 @@ for (const bad of [
         phrase: {enabled: true, interval: 4, startBar: 1, startIndex: 1, style: 'seq_meter'}
     }, 'Bars', {track: 2, channel: 10, pitch: 36, minVelocity: 100});
     assert.deepEqual(arr(midiPlan.events).map(e => e.time), [0, 1.5, 3, 4.4, 7.4]);
-    assert.deepEqual(arr(midiPlan.events).map(e => e.label), ['Bar 1 · 3/4', 'Bar 2 · 6/8',
-        'Bar 3 · 7/8', 'Bar 4 · 5/4', 'Bar 5 · 5/4']);
+    assert.deepEqual(arr(midiPlan.events).map(e => e.label), ['1', '2', '3', '4', '5']);
     assert.deepEqual(arr(midiPlan.phraseMarkers).map(m => m.label), ['1 · 3/4', '2 · 5/4']);
     assert.deepEqual(arr(midiPlan.phraseMarkers).map(m => m.time), [0, 7.4]);
     assert.deepEqual(arr(midiPlan.map.bpm.times), [0, 3, 4.4]);
@@ -175,8 +184,34 @@ for (const bad of [
     const meterChange = core.midiPlan(demo, {start: 0, end: 4.6, subdivisions: 4}, 'Subdivisions', null);
     const around = arr(meterChange.events).filter(e => e.time >= 2.999);
     assert.deepEqual(around.slice(0, 6).map(e => Number(e.time.toFixed(7))), [3, 3.05, 3.1, 3.15, 3.2, 3.25]);
-    assert.equal(around.find(e => Math.abs(e.time - 4.4) < 1e-7).label, 'Bar 4 · Beat 1 · 1/4');
-    assert.equal(around.find(e => Math.abs(e.time - 4.55) < 1e-7).label, 'Bar 4 · Beat 1 · 2/4');
+    assert.equal(around.find(e => Math.abs(e.time - 4.4) < 1e-7).label, '4.1.1');
+    assert.equal(around.find(e => Math.abs(e.time - 4.55) < 1e-7).label, '4.1.2');
+}
+
+// Mid-beat meter change after a tempo ramp. The fractional total must
+// not move the first subdivision or the downbeat of the new measure.
+{
+    const pickup = {duration: 2.5, notes: [], segments: [
+        {seconds: 0, total: 0, beat: 0, bar: 0, bpm: 120, numerator: 4, denominator: 4},
+        {seconds: 0.5, total: 1, beat: 1, bar: 0, bpm: 60, numerator: 4, denominator: 4},
+        {seconds: 1, total: 1.5, beat: 0, bar: 1, bpm: 60, numerator: 3, denominator: 8}
+    ]};
+    near(core.midiBarEnd(pickup, 1), 1);
+    near(core.midiBarEnd(pickup, 2), 2.5);
+    near(core.midiBarEnd({duration: 2, segments: pickup.segments.slice(0, 2)}, 1), 3.5);
+    const plan = core.midiPlan(pickup, {start: 0, end: 2.5, subdivisions: 2}, 'Subdivisions', null);
+    const changes = plan.events.filter(e => e.time >= 1);
+    assert.equal(changes[0].label, '2.1.1');
+    assert.equal(changes[1].label, '2.1.2');
+    assert.equal(changes[0].subdivision, 0);
+    const clicks = clickMod.buildEvents(plan, {subTicks: true, subdivisions: 2, phraseAccent: false});
+    assert.equal(clicks.find(e => e.time === 1).role, 'bar');
+    assert.deepEqual(arr(plan.map.bar.values), [0, 1]);
+    assert.deepEqual(arr(plan.map.origin.values), [0, 1.5]);
+    const chord = core.collectMarkers([60, 64, 67, 72, 74].map(note =>
+        ({note, seconds: 0, track: 1, channel: 1, velocity: 120})), 0, 1, -1, -1, -1);
+    assert.equal(chord[0].label, 'C4 E4 G4 +2');
+    assert.equal(core.mergeMarkers(plan.events, chord, 2.5, [])[0].label, '1.1.1 ♪C4 E4 G4 +2');
 }
 
 // 6. Frame snapping and BPM detection from markers (with outlier rejection).
@@ -239,6 +274,12 @@ for (const bad of [
     assert.equal(wavM.clicks, midiClicks.length);
 }
 
+// A rest of > 2^19 samples must retain every sample.
+{
+    const wav = clickMod.synthesizeWav([{time: 0, role: 'bar'}], 0, 27, {sampleRate: 22050});
+    assert.equal(wav.wav.length, 44 + 27 * 22050 * 2);
+}
+
 // 8. Mock AE host supporting Guide, Visual, Clicktrack, Comp Markers & Update Selected.
 function mockAE(opts = {}) {
     const state = {undo: 0, ended: 0, layers: [], writtenFiles: {}, items: []};
@@ -269,10 +310,10 @@ function mockAE(opts = {}) {
     };
     function makeParams() {
         const props = {};
-        for (const [id, label] of Object.entries(labels)) props[id] = new Property(label);
+        for (const [id, label] of Object.entries(labels)) props[id] = new Property(opts.legacy ? label : '中文參數' + id);
         return {props, effect: {
             matchName: 'ChronoBeat BPM Clock',
-            numProperties: opts.oldPlugin ? 69 : 70,
+            numProperties: opts.oldPlugin ? 69 : (opts.legacy ? 70 : 82),
             property(key) {
                 if (typeof key === 'number') return props[key];
                 if (String(key).includes('BPM Clock-')) return props[Number(String(key).slice(-4))];
@@ -454,7 +495,7 @@ function mockAE(opts = {}) {
     assert.deepEqual(guide.position.times, [0.25, 0.5, 0.75, 1]);
     assert.deepEqual(plain(guide.position.values), [[0, 0], [0.5, 0], [1, 0], [1.5, 0]]);
     assert.deepEqual(plain(guide.sliders[0].slider.values), [0, 0.5, 1, 1.5]);
-    assert.equal(guide.marker.entries[0].comment, 'Bar 1 · Beat 1 · 1/2');
+    assert.equal(guide.marker.entries[0].comment, '1.1.1');
     near(guide.marker.entries[0].duration, 0.25);
     assert.equal(guide.guideLayer, true);
     assert.equal(visual.params.props[70].constant, 2);
@@ -462,6 +503,13 @@ function mockAE(opts = {}) {
     near(visual.params.props[6].constant, -0.5);
     assert.equal(host.state.undo, host.state.ended);
     assert.equal(host.state.ended, 1);
+    host.comp.selectedLayers = [visual];
+    const importPlan = host.context.ChronoBeatCore.midiPlan(demo,
+        {start: 0, end: 1.25, subdivisions: 2}, 'Beats', null);
+    host.context.ChronoBeatCore.updateSelectedInComp(host.comp, importPlan,
+        {createVisual: true, styleIndex: 1});
+    assert.equal(visual.params.props[6].constant, 0);
+    assert.equal(visual.params.props[65].constant, 1);
 }
 {
     const host = mockAE({duration: 24});
@@ -510,7 +558,7 @@ function mockAE(opts = {}) {
     assert.equal(host.comp._layers.length, 2); // No duplicate layer!
     assert.equal(guide.position.numKeys, 40); // 16s at 150 BPM = 40 beats
     assert.equal(guide.anchor.numKeys, 10);
-    assert.equal(guide.marker.entries[0].comment, '1 | Beat 1.1');
+    assert.equal(guide.marker.entries[0].comment, '1');
     assert.equal(guide.marker.entries[0].label, 11);
 }
 
@@ -524,7 +572,7 @@ function mockAE(opts = {}) {
         {createGuide: false, markers: false, keys: false, createVisual: true, styleIndex: 0});
     const visual = host.comp._layers[0];
     assert.equal(visual.params.props[65].constant, 1);
-    assert.equal(visual.params.props[6].constant, undefined);
+    assert.equal(visual.params.props[6].constant, 0);
     assert.deepEqual(Array.from(visual.params.props[66].times), [40, 44]);
     assert.deepEqual(Array.from(visual.params.props[66].values), [0, 8]);
     assert.equal(visual.params.props[62].constant, 57);
@@ -560,7 +608,7 @@ function runPanel(opts = {}) {
         }
         add(type, pos, text, options) {
             const c = new Control(type, text, options);
-            if (type === 'item') this.items.push({text: String(text)});
+            if (type === 'item') this.items.push({text: String(pos)});
             else this.children.push(c);
             if (type === 'tab' && this.type === 'tabbedpanel' && !this._selection) this._selection = c;
             return c;
@@ -648,7 +696,7 @@ function runPanel(opts = {}) {
     c.applyButton.onClick();
     assert.match(c.status.text, /^已建立 1 個圖層/);
     const marker = run.host.comp._layers[0].marker.entries;
-    assert.equal(marker.filter(x => x.comment.includes('♪ 36')).length, 4);
+    assert.equal(marker.filter(x => x.comment.includes('♪C2')).length, 4);
 }
 {
     const run = runPanel({noPlugin: true});
@@ -670,5 +718,55 @@ function runPanel(opts = {}) {
     assert.equal(run.host.comp._layers[0].outPoint, 16);
     assert.deepEqual(run.host.comp.markerProperty.entries.map(x => x.comment), ['1', '2']);
     assert.deepEqual(run.host.comp.markerProperty.entries.map(x => x.duration), [8, 8]);
+}
+// MIDI stays active when a settings tab is selected, including fixed bars across meter changes.
+{
+    const run = runPanel({duration: 12});
+    const c = run.controls;
+    c.tabs.selection = c.midiTab;
+    c.loadMidi.onClick();
+    c.tabs.selection = c.gridTab;
+    c.endMenu.selection = 2;
+    c.endCustom.text = '3';
+    c.styleMenu.selection = 1;
+    c.applyButton.onClick();
+    const [guide, visual] = run.host.comp._layers;
+    near(guide.outPoint, 4.4);
+    assert.equal(guide.position.numKeys, 16);
+    assert.equal(visual.params.props[65].constant, 1);
+    assert.equal(visual.params.props[70].constant, 6);
+    assert.equal(visual.params.props[18].constant, undefined);
+    assert.equal(visual.params.props[49].constant, 1);
+    c.useMidi.value = false;
+    c.useMidi.onClick();
+    c.applyButton.onClick();
+    near(run.host.comp._layers[2].outPoint, 6);
+    assert.equal(run.host.comp._layers[3].params.props[65].constant, 0);
+}
+for (const legacy of [false, true]) {
+    for (let style = 0; style < 7; style++) {
+        const run = runPanel({duration: 0.25, legacy});
+        const c = run.controls;
+        c.styleMenu.selection = style;
+        c.applyButton.onClick();
+        const [guide, visual] = run.host.comp._layers;
+        assert.equal(guide.position.numKeys, 1);
+        assert.equal(guide.anchor.numKeys, 1);
+        const mapping = legacy ? [1, 1, 1, 2, 3, 4, 5] : [1, 6, 7, 2, 3, 4, 5];
+        assert.equal(visual.params.props[70].constant, mapping[style]);
+    }
+}
+// Never overwrite an existing comp marker by default, or at the excluded end of the range.
+for (const replace of [false, true]) {
+    const run = runPanel({duration: 17});
+    const c = run.controls;
+    const mp = run.host.comp.markerProperty;
+    mp.setValueAtTime(0, {comment: 'head'});
+    mp.setValueAtTime(16, {comment: 'tail'});
+    c.endMenu.selection = 2;
+    c.endCustom.text = '8';
+    c.replaceCompMarkers.value = replace;
+    c.applyButton.onClick();
+    assert.deepEqual(mp.entries.map(e => e.comment), [replace ? '1' : 'head', '2', 'tail']);
 }
 console.log('PASS: ES3 lint, MIDI summary, 224 meters, phrase markers (1-2-3-4-5), BPM detect, clicktrack WAV, frame snap, Beatgrid keys, update-in-place, rollback and ScriptUI panel');

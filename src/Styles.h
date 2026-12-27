@@ -29,7 +29,8 @@ CHRONO_HD void drawStyle(const Frame &f, RGBA &g, float x, float y) {
             if (fabsf(y) > 46 + px)
                 return;
             paint(g, p.baseColor, back * pill(x, y, 114, 45, 11, px));
-            float mask = pill(local, y - 3, halfWidth, 7, fminf(3, halfWidth), px);
+            float h = p.styleA * .5f, w = p.styleB * .5f;
+            float mask = pill(local, y - 3, halfWidth, h, fminf(h, fminf(3, halfWidth)), px);
             float cursor = 200 * f.progress - 100;
             paint(g, ink, .22f * mask);
             paint(g, accent, mask * clampf((cursor - x) / px + .5f, 0, 1));
@@ -41,8 +42,8 @@ CHRONO_HD void drawStyle(const Frame &f, RGBA &g, float x, float y) {
                     minor = pill(tickDelta(tick * f.steps) * span / f.steps, y - 23, .55f, 4, .5f, px);
                 paint(g, ink, fmaxf(main, .65f * minor));
             }
-            paint(g, ink, pill(x - cursor, y - 3, 1.35f, 11, 1, px));
-            paint(g, ink, dotAt(x - cursor, y - 14, 2.5f + impact, px));
+            paint(g, ink, pill(x - cursor, y - 3, w, h + 3, fminf(w, 1), px));
+            paint(g, ink, dotAt(x - cursor, y - 3 - h - 3, w + 1 + impact, px));
         } else {
             // Pad height responds to impact. Reuse the ball's exact position
             // for its floor shadow so repeated or reversed frames are stable.
@@ -52,11 +53,12 @@ CHRONO_HD void drawStyle(const Frame &f, RGBA &g, float x, float y) {
             paint(g, active ? accent : ink, pad * (active ? 1.f : .54f));
             paint(g, ink, pill(local, y - 45, 1.3f, 1.3f, 1.3f, px));
             float dx = x - f.moving.x, dy = y - f.moving.y;
-            float lift = (20 - f.moving.y) / 88;
-            paint(g, p.baseColor, (.7f - lift * .5f) * dotAt(dx, (y - 34) * 3, 7 + lift * 6, px));
-            paint(g, accent, .22f * dotAt(dx, dy, 13 + impact * 4, px));
-            paint(g, accent, dotAt(dx, dy, 9, px));
-            paint(g, ink, .93f * dotAt(dx + 2.5f, dy + 3, 2.3f, px));
+            float ball = p.styleB;
+            float lift = (29 - ball - f.moving.y) / 88;
+            paint(g, p.baseColor, (.7f - lift * .5f) * dotAt(dx, (y - 34) * 3, .8f*ball + lift*6, px));
+            paint(g, accent, .22f * dotAt(dx, dy, ball + 4 + impact * 4, px));
+            paint(g, accent, dotAt(dx, dy, ball, px));
+            paint(g, ink, .93f * dotAt(dx + .28f*ball, dy + .33f*ball, .26f*ball, px));
         }
         return;
     }
@@ -77,7 +79,7 @@ CHRONO_HD void drawStyle(const Frame &f, RGBA &g, float x, float y) {
         if (turn < f.progress)
             paint(g, accent, inner);
         paint(g, ink, .3f * bandCov(d, 79, 80.5f, px, px));
-        float r = fminf(9.f, 162.f / f.beats);
+        float r = p.styleA;
         float delta = tickDelta(pos) * 6.28318530718f / f.beats;
         float dist = sqrtf(fmaxf(0, (d - 80) * (d - 80) + 160 * d * (1 - cosf(delta))));
         bool current = station == f.current;
@@ -87,8 +89,8 @@ CHRONO_HD void drawStyle(const Frame &f, RGBA &g, float x, float y) {
         paint(g, current ? accent : ink, discCov(dist, r, px, px) * (station > f.current ? .44f : 1.f));
         if (!current)
             paint(g, p.baseColor, discCov(dist, r * .58f, px, px));
-        paint(g, accent, dotAt(x - 98 * f.dial.x, y - 98 * f.dial.y, 5.4f, px));
-        paint(g, ink, dotAt(x - 98 * f.dial.x, y - 98 * f.dial.y, 2, px));
+        paint(g, accent, dotAt(x - 100 * f.dial.x, y - 100 * f.dial.y, p.styleB, px));
+        paint(g, ink, dotAt(x - 100 * f.dial.x, y - 100 * f.dial.y, .37f*p.styleB, px));
         return;
     }
 
@@ -96,26 +98,25 @@ CHRONO_HD void drawStyle(const Frame &f, RGBA &g, float x, float y) {
     paint(g, p.baseColor, back * pill(x, y, 103, 111, 18, px));
     float rel = y - 51, d = sqrtf(x * x + rel * rel);
     if (rel < 0 && d > 116 - px && d < 148 + px) {
-        float angle = atan2f(x, -rel) / (.115f * 6.28318530718f);
+        float angle = atan2f(x, -rel) / (p.styleA * CHRONO_DEG);
         if (fabsf(angle) < 1.02f) {
             paint(g, ink, .52f * bandCov(d, 128, 129.5f, px, px));
             float tick = tickDelta(angle * 8);
             float inner = fabsf(tickDelta(angle * 2)) < .1f ? 118.f : 123.f;
-            paint(g, ink, pill(tick * 12, (d - (128 + inner) * .5f), .95f, (128 - inner) * .5f, .8f, px));
+            paint(g, ink, pill(tick * (16 * p.styleA * CHRONO_DEG), (d - (128 + inner) * .5f), .95f, (128 - inner) * .5f, .8f, px));
         }
     }
-    float edge = 92.6f;
     for (int k = -1; k <= 1; k += 2) {
         float sign = (float)k;
         paint(g, ink, .45f * capsuleCov(x, y, sign * 47, 60, sign * 14, -35, 1.6f, px));
-        paint(g, ink, .9f * dotAt(x - sign * edge, y + 53.9f, 3.1f, px));
+        paint(g, ink, .9f * dotAt(x - sign * 139 * f.start.x, rel - 139 * f.start.y, 3.1f, px));
     }
     paint(g, ink, .6f * capsuleCov(x, y, -14, -35, 14, -35, 1.6f, px));
     paint(g, ink, pill(x, y - 63, 61, 3, 2, px));
     float u = side(f.moving, x, rel), v = along(f.moving, x, rel);
     paint(g, accent, capsuleCov(u, v, 0, 0, 0, 112, 2.6f, px));
-    paint(g, ink, pill(u, v - 78, 12, 9, 3, px));
-    paint(g, p.baseColor, pill(u, v - 78, 8, 1, 1, px));
+    paint(g, ink, pill(u, v - p.styleB, 12, 9, 3, px));
+    paint(g, p.baseColor, pill(u, v - p.styleB, 8, 1, 1, px));
     paint(g, accent, dotAt(u, v - 113, 5 + impact * 2, px));
     paint(g, ink, dotAt(x, rel, 10, px));
     paint(g, p.baseColor, dotAt(x, rel, 6, px));

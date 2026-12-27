@@ -7,11 +7,11 @@
 #define CHRONO_DISPLAY_NAME  "ChronoBeat"
 #define CHRONO_MATCH_NAME    "ChronoBeat BPM Clock"
 #define CHRONO_CATEGORY      "Generate"
-#define CHRONO_DESCRIPTION   "GPU-accelerated BPM clock and sound-sync visualizer.\rCombines the clk beat clock and the mozuya BPM Sound Sync dial."
+#define CHRONO_DESCRIPTION   "節拍時鐘與 mozuya 同步表盤，支援變拍、MIDI 與 GPU 加速。"
 #define CHRONO_SUPPORT_URL   "https://github.com/xup61069/ChronoBeat"
 
 #define CHRONO_MAJOR_VERSION 2
-#define CHRONO_MINOR_VERSION 1
+#define CHRONO_MINOR_VERSION 4
 #define CHRONO_BUG_VERSION   0
 #define CHRONO_STAGE_VERSION PF_Stage_RELEASE
 #define CHRONO_BUILD_VERSION 1
@@ -103,7 +103,11 @@ enum ChronoParamID
     P_MIDI_BAR,             // 68
     P_END_MIDI,             // 69
     P_STYLE,                // 70
-    P_NUM_PARAMS            // 71
+    P_TRACK_HEIGHT, P_CURSOR_WIDTH,
+    P_NODE_RADIUS, P_SATELLITE_RADIUS,
+    P_BOUNCE_HEIGHT, P_BALL_RADIUS,
+    P_ARM_ANGLE, P_WEIGHT_POSITION,
+    P_NUM_PARAMS
 };
 
 // Parameter defaults (kept in one place so the preset script and the plug-in agree).
@@ -132,4 +136,4 @@ enum ChronoParamID
 #define DEF_QUAD_LINE       2.5f
 #define DEF_QUAD_WEDGE_OPACITY 100.0f
 #define DEF_QUAD_HAND       2.6f
-#define DEF_BEAT_DECIMALS   3.0f
+#define DEF_BEAT_DECIMALS   1.0f

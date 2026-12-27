@@ -46,7 +46,7 @@ var ChronoBeatCore = (function () {
         var numerator = finite(input.numerator, "拍號分子", 1, 32);
         var denominator = finite(input.denominator, "拍號分母", 1, 64);
         var subdivisions = finite(input.subdivisions, "每拍細分", 1, 12);
-        var swing = finite(input.swing, "Swing", 50, 75);
+        var swing = finite(input.swing, "搖擺比例", 50, 75);
         if (Math.floor(numerator) !== numerator || Math.floor(subdivisions) !== subdivisions) {
             fail("拍號分子與每拍細分必須是整數。");
         }
@@ -65,24 +65,25 @@ var ChronoBeatCore = (function () {
         return 60 / bpm * 4 / denominator;
     }
 
-    function eventLabel(bar, inBar, sub, numerator, denominator, rate, unit) {
-        var meter = numerator + "/" + denominator;
-        if (unit === "Bars") return "Bar " + (bar + 1) + " · " + meter;
-        if (unit === "Beats" || rate === 1) return "Beat " + (bar + 1) + "." + (inBar + 1);
-        return "Bar " + (bar + 1) + " · Beat " + (inBar + 1) + " · " + (sub + 1) + "/" + rate;
+    function eventLabel(bar, inBar, sub, rate, unit) {
+        // Keep markers legible on a zoomed-out timeline: bar.beat[.subdivision].
+        var text = String(bar + 1);
+        if (unit !== "Bars") text += "." + (inBar + 1);
+        if (unit === "Subdivisions" && rate > 1) text += "." + (sub + 1);
+        return text;
     }
 
-    function makeEvent(time, total, rate, numerator, denominator, unit, swing, barNumber, localBeat, bpm) {
+    function makeEvent(time, total, rate, numerator, denominator, unit, swing, barNumber, localBeat, bpm, localSub) {
         var ticks = Math.round(total * rate);
         var beat = Math.floor(ticks / rate);
         var bar = barNumber === undefined ? Math.floor(beat / numerator) : barNumber;
         var inBar = localBeat === undefined ? beat - Math.floor(beat / numerator) * numerator : localBeat;
-        var sub = ticks - beat * rate;
+        var sub = localSub === undefined ? ticks - beat * rate : localSub;
         return {
             time: time, total: total, bar: bar, beat: inBar,
             subdivision: sub, numerator: numerator, denominator: denominator,
             bpm: bpm === undefined ? 0 : bpm,
-            label: eventLabel(bar, inBar, sub, numerator, denominator, rate, unit),
+            label: eventLabel(bar, inBar, sub, rate, unit),
             swing: swing
         };
     }
@@ -152,6 +153,22 @@ var ChronoBeatCore = (function () {
         }
     }
 
+    // Resolve the end of N measures through all tempo changes. A meter change
+    // may truncate a measure before its theoretical end, including mid-beat.
+    function midiBarEnd(midi, count) {
+        validateMidi(midi);
+        if (!isFinite(count) || count < 1 || Math.floor(count) !== count) fail("固定小節數必須是正整數。");
+        var segments = midi.segments, i, s;
+        for (i = 1; i < segments.length; i++) {
+            s = segments[i];
+            if (s.bar > count || (s.bar === count && s.beat > 0)) break;
+            if (s.bar === count) return s.seconds;
+        }
+        s = segments[i - 1];
+        return s.seconds + ((count - s.bar) * s.numerator - s.beat) *
+            beatDurationSeconds(s.bpm, s.denominator);
+    }
+
     function midiEvents(midi, start, end, unit, subdivisions) {
         validateMidi(midi);
         validateRange(start, end);
@@ -172,7 +189,7 @@ var ChronoBeatCore = (function () {
             if (unit === "Bars") step = s.numerator * rate;
             else if (unit === "Beats") step = rate;
             origin = s.total - s.beat;
-            first = Math.ceil((s.total - origin - epsilon) * rate / step);
+            first = Math.max(0, Math.ceil((s.total - origin - epsilon) * rate / step));
             // `tick` is in units of 1/rate beat; origin moves the grid to the bar.
             var secTotal = s.total + (boundary - segmentTime) * s.bpm * s.denominator / 240;
             for (k = first; events.length < MAX_EVENTS; k++) {
@@ -186,7 +203,7 @@ var ChronoBeatCore = (function () {
                 var barAdd = Math.floor((local + 1e-8) / s.numerator);
                 var inBar = Math.floor(local - barAdd * s.numerator + 1e-8);
                 var e = makeEvent(sec, total, rate, s.numerator, s.denominator, unit, 50,
-                                  s.bar + barAdd, inBar, s.bpm);
+                                  s.bar + barAdd, inBar, s.bpm, (k * step) % rate);
                 var duplicate = events.length && Math.abs(events[events.length - 1].time - sec) < epsilon;
                 if (!duplicate) events.push(e);
             }
@@ -247,14 +264,18 @@ var ChronoBeatCore = (function () {
                 markers.push(group);
             }
             group.n++;
-            var piece = n.note + " (T" + n.track + " Ch" + n.channel + " V" + n.velocity + ")";
-            group.label += (group.n > 1 ? ", " : "") + piece;
+            if (group.n <= 3) {
+                group.label += (group.n > 1 ? " " : "") + ChronoMidi.noteName(n.note);
+                group.head = group.label;
+            } else {
+                group.label = group.head + " +" + (group.n - 3);
+            }
         }
         return markers;
     }
 
     function formatBpm(bpm) {
-        var rounded = Math.round(bpm * 100) / 100;
+        var rounded = Math.round(bpm * 10) / 10;
         return String(rounded);
     }
 
@@ -263,7 +284,7 @@ var ChronoBeatCore = (function () {
         var prefix = opts.prefix === undefined ? "" : String(opts.prefix);
         var template;
         if (style === "bar") template = "{b}";
-        else if (style === "seq_bar") template = "{p} · Bar {b}";
+        else if (style === "seq_bar") template = "{p} · {b}";
         else if (style === "seq_meter") template = "{p} · {m}";
         else if (style === "range") template = endBarNum > barNum ? "{b}-{end}" : "{b}";
         else if (style === "custom") template = opts.template ? String(opts.template) : "{p}";
@@ -365,7 +386,8 @@ var ChronoBeatCore = (function () {
         return items.join("  →  ");
     }
 
-    function detectBpmFromMarkers(times) {
+    function detectBpmFromMarkers(times, denominator) {
+        denominator = denominator || 4;
         if (!times || times.length < 2) fail("至少需要 2 個標記才能反推 BPM。");
         var sorted = [], i;
         for (i = 0; i < times.length; i++) {
@@ -375,7 +397,7 @@ var ChronoBeatCore = (function () {
         sorted.sort(function (a, b) { return a - b; });
         var dedup = [];
         for (i = 0; i < sorted.length; i++) {
-            if (!dedup.length || sorted[i] - dedup[dedup.length - 1] >= 0.05) {
+            if (!dedup.length || sorted[i] - dedup[dedup.length - 1] >= 0.05 * 4 / denominator) {
                 dedup.push(sorted[i]);
             }
         }
@@ -400,7 +422,7 @@ var ChronoBeatCore = (function () {
             }
         }
         var avg = used > 0 ? sum / used : median;
-        var bpm = 60 / avg;
+        var bpm = 240 / (avg * denominator);
         if (!isFinite(bpm) || bpm < 1 || bpm > 1000) fail("反推的 BPM 超出範圍 (1–1000)：" + bpm.toFixed(2));
         var spreadPct = used > 1 ? ((maxDt - minDt) / avg) * 100 : 0;
         return {
@@ -487,12 +509,16 @@ var ChronoBeatCore = (function () {
 
     function control(effect, id, label) {
         var match = MATCH + "-" + ("0000" + id).slice(-4);
-        var prop = id <= effect.numProperties ? effect.property(id) : null;
-        if (prop && prop.name === label) return prop;
-        prop = effect.property(match);
-        if (prop && prop.name === label) return prop;
-        prop = effect.property(label);
-        if (prop && prop.name === label) return prop;
+        // Stable plug-in IDs, independent of AE's UI language and translated names.
+        if (id <= effect.numProperties) {
+            var prop = effect.property(id);
+            if (prop && (prop.matchName === match || prop.name === label)) return prop;
+            var byMatch = effect.property(match);
+            if (byMatch) return byMatch;
+            if (prop && effect.numProperties >= 78) return prop;
+            prop = effect.property(label);
+            if (prop) return prop;
+        }
         fail("找不到 ChronoBeat 的「" + label + "」。請安裝 ChronoBeat 2.1 或更新版並重新啟動。");
     }
 
@@ -509,11 +535,11 @@ var ChronoBeatCore = (function () {
         }
     }
 
-    function writeKeys(prop, times, values, interpolation, holdMask) {
+    function writeKeys(prop, times, values, interpolation, holdMask, keepSingleKey) {
         if (!prop) fail("找不到用於格線的關鍵影格屬性。");
         clearKeys(prop);
         if (!times.length) return;
-        if (times.length === 1) { prop.setValue(values[0]); return; }
+        if (times.length === 1 && !keepSingleKey) { prop.setValue(values[0]); return; }
         if (prop.setValuesAtTimes) prop.setValuesAtTimes(times, values);
         else {
             for (var n = 0; n < times.length; n++) prop.setValueAtTime(times[n], values[n]);
@@ -551,57 +577,40 @@ var ChronoBeatCore = (function () {
         if (!markerProp || !markerProp.numKeys) return;
         for (var k = markerProp.numKeys; k >= 1; k--) {
             var kt = markerProp.keyTime(k);
-            if (start === undefined || (kt >= start - 1e-7 && kt < end + 1e-7)) {
+            if (start === undefined || (kt >= start - 1e-7 && kt < end - 1e-7)) {
                 try { markerProp.removeKey(k); } catch (ignore) {}
             }
         }
     }
 
-    function mergeMarkers(events, noteMarkers, end, phraseMarkers) {
-        var merged = [], i, j, source, item, found;
-        for (i = 0; i < events.length; i++) {
-            source = events[i];
-            merged.push({
-                time: source.time,
-                label: source.label,
-                duration: (i + 1 < events.length ? events[i + 1].time : end) - source.time,
-                color: 0
-            });
-        }
-        if (phraseMarkers && phraseMarkers.length) {
-            for (j = 0; j < phraseMarkers.length; j++) {
-                item = phraseMarkers[j];
-                found = null;
-                for (i = 0; i < merged.length; i++) {
-                    if (Math.abs(merged[i].time - item.time) < 1e-7) { found = merged[i]; break; }
-                }
-                if (found) {
-                    found.label = item.label + " | " + found.label;
-                    if (item.duration > 0) found.duration = item.duration;
-                    if (item.color > 0) found.color = item.color;
-                } else {
-                    merged.push({
-                        time: item.time,
-                        label: item.label,
-                        duration: item.duration || 0,
-                        color: item.color || 0
-                    });
-                }
+    // All three inputs are chronological. Coalesce simultaneous events in one pass.
+    function mergeMarkers(events, notes, end, phrases) {
+        var out = [], i = 0, j = 0, k = 0, next, m, event, phrase;
+        notes = notes || [];
+        phrases = phrases || [];
+        while (i < events.length || j < notes.length || k < phrases.length) {
+            next = Math.min(i < events.length ? events[i].time : Infinity,
+                            j < notes.length ? notes[j].time : Infinity,
+                            k < phrases.length ? phrases[k].time : Infinity);
+            m = {time: next, duration: 0, label: "", color: 0};
+            if (i < events.length && events[i].time - next < 1e-7) {
+                event = events[i++];
+                m.label = event.label;
+                m.duration = (i < events.length ? events[i].time : end) - event.time;
             }
-        }
-        if (noteMarkers && noteMarkers.length) {
-            for (j = 0; j < noteMarkers.length; j++) {
-                item = noteMarkers[j];
-                found = null;
-                for (i = 0; i < merged.length; i++) {
-                    if (Math.abs(merged[i].time - item.time) < 1e-7) { found = merged[i]; break; }
-                }
-                if (found) found.label += " | ♪ " + item.label;
-                else merged.push({time: item.time, label: "♪ " + item.label, duration: 0, color: 0});
+            if (k < phrases.length && phrases[k].time - next < 1e-7) {
+                phrase = phrases[k++];
+                // A colored phrase takes precedence over the grid number.
+                m.label = phrase.label;
+                if (phrase.duration > 0) m.duration = phrase.duration;
+                m.color = phrase.color || 0;
             }
+            if (j < notes.length && notes[j].time - next < 1e-7) {
+                m.label += (m.label ? " " : "") + "♪" + notes[j++].label;
+            }
+            out.push(m);
         }
-        merged.sort(function (a, b) { return a.time - b.time; });
-        return merged;
+        return out;
     }
 
     function ensureSlider(parade, name) {
@@ -635,7 +644,8 @@ var ChronoBeatCore = (function () {
         var phraseTarget = resolvePhraseTarget(options);
         var layerPhrases = (phraseTarget === "layer" || phraseTarget === "both") ? (plan.phraseMarkers || []) : [];
 
-        layer.name = "ChronoBeat Grid · " + plan.sourceName + " · " + plan.unit;
+        var unitLabel = {Bars: "小節", Beats: "拍點", Subdivisions: "細分"};
+        layer.name = "ChronoBeat 格線 · " + plan.sourceName + " · " + unitLabel[plan.unit];
         layer.startTime = 0;
         layer.inPoint = plan.start;
         layer.outPoint = plan.end;
@@ -664,7 +674,7 @@ var ChronoBeatCore = (function () {
                 holdFlags.push(e.beat === 0 && e.subdivision === 0);
             }
             var posHold = options.holdDownbeats ? holdFlags : null;
-            writeKeys(transform.property("ADBE Position"), times, positions, linear, posHold);
+            writeKeys(transform.property("ADBE Position"), times, positions, linear, posHold, true);
 
             if (options.keyMode === "beatgrid" && plan.bars && plan.bars.length) {
                 var anchorTimes = [], anchorValues = [], anchorHold = [];
@@ -674,20 +684,20 @@ var ChronoBeatCore = (function () {
                     anchorHold.push(true);
                 }
                 writeKeys(transform.property("ADBE Anchor Point"), anchorTimes, anchorValues,
-                          options.holdDownbeats ? hold : linear, options.holdDownbeats ? anchorHold : null);
+                          options.holdDownbeats ? hold : linear, options.holdDownbeats ? anchorHold : null, true);
             } else {
-                writeKeys(transform.property("ADBE Anchor Point"), times, positions, linear, posHold);
+                writeKeys(transform.property("ADBE Anchor Point"), times, positions, linear, posHold, true);
             }
 
             // Beat Position slider stays strictly LINEAR so expressions interpolate smoothly.
             var beatSlider = ensureSlider(parade, "Beat Position");
-            writeKeys(beatSlider.property(1), times, totals, linear, null);
+            writeKeys(beatSlider.property(1), times, totals, linear, null, true);
 
             if (options.extraSliders) {
                 var barSlider = ensureSlider(parade, "Bar Index");
-                writeKeys(barSlider.property(1), times, barValues, hold, null);
+                writeKeys(barSlider.property(1), times, barValues, hold, null, true);
                 var inBarSlider = ensureSlider(parade, "Beat in Bar");
-                writeKeys(inBarSlider.property(1), times, beatValues, hold, null);
+                writeKeys(inBarSlider.property(1), times, beatValues, hold, null, true);
             }
         }
         return layer;
@@ -710,7 +720,7 @@ var ChronoBeatCore = (function () {
     }
 
     function writeVisualContent(layer, plan, options, isUpdate) {
-        layer.name = "ChronoBeat Visual · " + plan.sourceName;
+        layer.name = "ChronoBeat 視覺 · " + plan.sourceName;
         layer.startTime = 0;
         layer.inPoint = plan.start;
         layer.outPoint = plan.end;
@@ -726,45 +736,53 @@ var ChronoBeatCore = (function () {
             effect = effects.addProperty(MATCH);
         }
         var style = options.styleIndex;
-        var nativeStyle = style <= 2 ? 0 : style - 2;
-        setControl(effect, 70, "Style", nativeStyle + 1);
-        setControl(effect, 59, "Composite Over Source", 1);
-        setControl(effect, 61, "Reverse", 0);
-        if (style === 0) {
-            setControl(effect, 38, "Quadrant Dial", 0);
-            setControl(effect, 49, "Clock Readouts", 1);
-            setControl(effect, 52, "Quadrant Readouts", 0);
-            setControl(effect, 18, "Guide Ticks", 1);
-            setControl(effect, 20, "Pulse Ring", 1);
-            setControl(effect, 26, "Hands", 1);
-            setControl(effect, 33, "Sweep Trail", 1);
-        } else if (style === 1) {
-            setControl(effect, 38, "Quadrant Dial", 1);
-            setControl(effect, 49, "Clock Readouts", 0);
-            setControl(effect, 52, "Quadrant Readouts", 1);
-            setControl(effect, 18, "Guide Ticks", 0);
-            setControl(effect, 20, "Pulse Ring", 0);
-            setControl(effect, 26, "Hands", 0);
-            setControl(effect, 33, "Sweep Trail", 0);
-            setControl(effect, 9, "Backdrop", 1);
-        } else if (style === 2) {
-            setControl(effect, 38, "Quadrant Dial", 1);
-            setControl(effect, 49, "Clock Readouts", 0);
-            setControl(effect, 52, "Quadrant Readouts", 1);
-            setControl(effect, 18, "Guide Ticks", 1);
-            setControl(effect, 20, "Pulse Ring", 1);
-            setControl(effect, 26, "Hands", 1);
-            setControl(effect, 33, "Sweep Trail", 1);
-            setControl(effect, 9, "Backdrop", 2);
+        if (!isUpdate) setControl(effect, 59, "Composite Over Source", 1);
+        if (effect.numProperties >= 78) {
+            var values = [1, 6, 7, 2, 3, 4, 5];
+            setControl(effect, 70, "樣式", values[style] || 1);
+            if (!isUpdate) setControl(effect, 49, "顯示讀數", 1);
         } else {
-            setControl(effect, 49, "Clock Readouts", 1);
-            setControl(effect, 52, "Quadrant Readouts", 0);
+            // v2.1–2.3 used independent toggles for the clock and mozuya dial.
+            var nativeStyle = style <= 2 ? 0 : style - 2;
+            setControl(effect, 70, "Style", nativeStyle + 1);
+            if (style === 0) {
+                setControl(effect, 38, "Quadrant Dial", 0);
+                setControl(effect, 49, "Clock Readouts", 1);
+                setControl(effect, 52, "Quadrant Readouts", 0);
+                setControl(effect, 18, "Guide Ticks", 1);
+                setControl(effect, 20, "Pulse Ring", 1);
+                setControl(effect, 26, "Hands", 1);
+                setControl(effect, 33, "Sweep Trail", 1);
+            } else if (style === 1) {
+                setControl(effect, 38, "Quadrant Dial", 1);
+                setControl(effect, 49, "Clock Readouts", 0);
+                setControl(effect, 52, "Quadrant Readouts", 1);
+                setControl(effect, 18, "Guide Ticks", 0);
+                setControl(effect, 20, "Pulse Ring", 0);
+                setControl(effect, 26, "Hands", 0);
+                setControl(effect, 33, "Sweep Trail", 0);
+                setControl(effect, 9, "Backdrop", 1);
+            } else if (style === 2) {
+                setControl(effect, 38, "Quadrant Dial", 1);
+                setControl(effect, 49, "Clock Readouts", 0);
+                setControl(effect, 52, "Quadrant Readouts", 1);
+                setControl(effect, 18, "Guide Ticks", 1);
+                setControl(effect, 20, "Pulse Ring", 1);
+                setControl(effect, 26, "Hands", 1);
+                setControl(effect, 33, "Sweep Trail", 1);
+                setControl(effect, 9, "Backdrop", 2);
+            } else {
+                setControl(effect, 49, "Clock Readouts", 1);
+                setControl(effect, 52, "Quadrant Readouts", 0);
+            }
         }
         var offset = plan.kind === "manual" ? -plan.start * plan.settings.bpm *
             plan.settings.denominator / 240 : 0;
         var useMap = plan.kind === "midi" || Math.abs(offset) > 64;
         if (useMap) {
             var map = plan.map;
+            // Mapped positions already contain the range offset.
+            setControl(effect, 6, "Beat Offset", 0);
             setControl(effect, 65, "Use MIDI Map", 1);
             writeKeys(control(effect, 2, "BPM"), map.bpm.times, map.bpm.values, KeyframeInterpolationType.HOLD);
             writeKeys(control(effect, 3, "Beats per Measure"), map.beats.times, map.beats.values,
@@ -777,7 +795,7 @@ var ChronoBeatCore = (function () {
                       KeyframeInterpolationType.HOLD);
             writeKeys(control(effect, 68, "MIDI Bar Index"), map.bar.times, map.bar.values,
                       KeyframeInterpolationType.HOLD);
-            if (plan.kind === "manual") setControl(effect, 62, "Swing", plan.settings.swing);
+            setControl(effect, 62, "Swing", plan.kind === "manual" ? plan.settings.swing : 50);
         } else {
             var settings = plan.settings;
             setControl(effect, 65, "Use MIDI Map", 0);
@@ -882,7 +900,7 @@ var ChronoBeatCore = (function () {
         }
         var layer = comp.layers.add(footage);
         created.push({layer: layer, source: footage});
-        layer.name = "ChronoBeat Click · " + plan.sourceName;
+        layer.name = "ChronoBeat 節拍音軌 · " + plan.sourceName;
         layer.startTime = plan.start;
         layer.inPoint = plan.start;
         layer.outPoint = plan.end;
@@ -897,7 +915,18 @@ var ChronoBeatCore = (function () {
         if (!phrases.length) return 0;
         var mp = comp.markerProperty;
         if (!mp) fail("此版本 AE 不支援合成標記（comp.markerProperty），請改選「格線圖層」。");
-        if (options.replaceCompMarkers) clearMarkersInRange(mp, plan.start, plan.end);
+        if (options.replaceCompMarkers) {
+            clearMarkersInRange(mp, plan.start, plan.end);
+        } else if (mp.numKeys) {
+            // AE's setValueAtTime silently replaces a marker at the same time.
+            var keep = [], key = 1, count = mp.numKeys, t;
+            for (var i = 0; i < phrases.length; i++) {
+                t = phrases[i].time;
+                while (key <= count && mp.keyTime(key) < t - 1e-7) key++;
+                if (key > count || mp.keyTime(key) > t + 1e-7) keep.push(phrases[i]);
+            }
+            phrases = keep;
+        }
         writeMarkersToProp(mp, phrases);
         return phrases.length;
     }
@@ -985,7 +1014,7 @@ var ChronoBeatCore = (function () {
             else if (role === "click") clicks.push(sel[i]);
         }
         if (!guides.length && !visuals.length && !clicks.length) {
-            fail("選取的圖層不是 ChronoBeat 圖層（請選取 Grid／Visual／Click 圖層）。");
+            fail("選取的圖層不是 ChronoBeat 圖層（請選取 格線／視覺／節拍音軌 圖層）。");
         }
         var phraseTarget = resolvePhraseTarget(options);
         var wantsCompPhrase = (phraseTarget === "comp" || phraseTarget === "both") &&
@@ -1052,6 +1081,7 @@ var ChronoBeatCore = (function () {
         applyFrameSnap: applyFrameSnap,
         manualEvents: manualEvents,
         midiEvents: midiEvents,
+        midiBarEnd: midiBarEnd,
         timing: timing,
         collectMarkers: collectMarkers,
         normalizePhraseOptions: normalizePhraseOptions,

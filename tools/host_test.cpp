@@ -9,7 +9,7 @@ int unitChoice = 0, numerator = 0;
 bool mapped = false;
 int main()
 {
-    static_assert(PF_VERSION(2, 1, 0, PF_Stage_RELEASE, 1) == 1082881, "version");
+    static_assert(PF_VERSION(2, 4, 0, PF_Stage_RELEASE, 1) == 1181185, "version");
     SPBasicSuite sp{};
     sp.AcquireSuite = [](const char *, int32, const void **p) -> SPErr {
         *p = &utils;
@@ -65,7 +65,13 @@ int main()
     in.downsample_y = {1, 4};
     PF_OutData out{};
     assert(!ParamsSetup(&in, &out, nullptr, nullptr));
-    assert(added == 70 && out.num_params == 71);
+    assert(added == 78 && out.num_params == 79);
+    for (int style = 1; style <= 7; ++style) {
+        assert(Visible(P_TOP_CLOCK, style, false, false, false) == (style == 1 || style == 7));
+        assert(Visible(P_TOP_QUAD, style, false, false, false) == (style >= 6));
+        for (int id = 71; id <= 78; ++id)
+            assert(Visible(id, style, false, false, false) == (style == (id - 71)/2 + 2));
+    }
     Parameters p(&in);
     assert(fabs(p.animatedBeats(&out) - 2.5) < 1e-6);
     in.current_time = -1000;

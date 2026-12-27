@@ -143,7 +143,7 @@ static bool reads(const chrono::Run &run, const char *expected)
 {
     if (size_t(run.count) != strlen(expected)) return false;
     for (int i = 0; i < run.count; ++i)
-        if ("0123456789./beatpm-"[run.ids[i]] != expected[i]) return false;
+        if ("0123456789./beatpm-Sr%"[run.ids[i]] != expected[i]) return false;
     return true;
 }
 
@@ -189,6 +189,11 @@ static bool meters()
         }
     }
     p.denominator = 8;
+    p.beatsPerMeasure = 7;
+    p.beatDecimals = 1;
+    p.swing = .5f;
+    p.beatPos = 25.4;
+    CHECK(reads(chrono::prepare(p).runs[0], "4.4"));
     p.beatsPerMeasure = 6;
     p.beatPos = 5.999999999999999;
     CHECK(chrono::prepare(p).progress == 0);
@@ -210,7 +215,7 @@ static bool meters()
     p.showClockText = 0;
     const auto change = chrono::prepare(p);
     CHECK(change.downbeat && change.progress == 0);
-    CHECK(reads(change.runs[1], "1") && reads(change.runs[2], "4") && reads(change.runs[4], "14"));
+    CHECK(reads(change.runs[1], "1") && reads(change.runs[3], "4") && reads(change.runs[4], "14"));
     p.beatPos = -.000001;
     p.showQuadText = 0;
     p.showClockText = 1;
@@ -291,12 +296,49 @@ static bool styles()
     return true;
 }
 
+static bool soundSync()
+{
+    auto p = makeMozuya();
+    p.layerW = p.layerH = 251;
+    p.scale = 250.f / 251;
+    p.centerX = p.centerY = .5f;
+    p.pixelToLayer = 1;
+    p.quadHandWidth = p.quadLineWidth = 0;
+    p.quadTickLen = 0;
+    for (int d = 1; d <= 64; d *= 2) {
+        p.denominator = d;
+        for (int n = 1; n <= 32; ++n) {
+            p.beatsPerMeasure = float(n);
+            for (int k = 0; k < n; ++k) {
+                p.beatPos = 2*n+k+.75;
+                auto f = chrono::prepare(p);
+                char beat[12], total[12];
+                std::snprintf(beat, sizeof beat, "%d", k+1);
+                std::snprintf(total, sizeof total, "%d", 2*n+k+1);
+                CHECK(f.current == k && f.sectorColor == k%4);
+                CHECK(reads(f.runs[1], beat) && reads(f.runs[3], "3") && reads(f.runs[4], total));
+                // Test inside each sweep and just ahead of the playhead, including 1/1.
+                p.showQuadText = 0;
+                f = chrono::prepare(p);
+                auto coverage = [&](double fraction) {
+                    auto v = chrono::direction((k + fraction) / n);
+                    return chrono::shadePixel(f, 125 + 36*v.x, 125 + 36*v.y, {}).a;
+                };
+                CHECK(coverage(.62) > .99f && coverage(.90) < .01f);
+                p.showQuadText = 1;
+            }
+        }
+    }
+    return true;
+}
+
 static bool run()
 {
     CHECK(composition());
     CHECK(timing());
     CHECK(artwork());
     CHECK(meters());
+    CHECK(soundSync());
     CHECK(tiles(makeClock(), 1, 1));
     CHECK(tiles(makeMozuya(), 2, 2));
     CHECK(tiles(makeHybrid(), 2, 3));

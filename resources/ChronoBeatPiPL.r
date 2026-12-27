@@ -45,7 +45,7 @@ resource 'PiPL' (16000) {
 		},
 		/* [8] */
 		AE_Effect_Version {
-			1082881
+			1181185
 		},
 		/* [9] */
 		AE_Effect_Info_Flags {
@@ -53,10 +53,10 @@ resource 'PiPL' (16000) {
 		},
 		/* [10] */
 		AE_Effect_Global_OutFlags {
-			0x02000006
+			0x06000006
 		},
 		AE_Effect_Global_OutFlags_2 {
-			0x0A021400
+			0x0A021408
 		},
 		/* [11] */
 		AE_Effect_Match_Name {

@@ -26,6 +26,7 @@ struct RenderParams
     float subSteps;             // substep lines per beat
 
     int style;                  // 0 clock/dial, 1 timeline, 2 orbit, 3 bounce, 4 pendulum
+    float styleA, styleB;       // per-style geometry, zero selects default
     int reverse;
     float swing;                // time of the offbeat within one notated beat
 

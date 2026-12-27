@@ -28,7 +28,7 @@ inline RenderParams makeClock()
     setColor(P.qColors[1], 0.678f, 0.518f, 0.518f);
     setColor(P.qColors[2], 0.518f, 0.678f, 0.518f);
     setColor(P.qColors[3], 0.518f, 0.518f, 0.678f);
-    P.showClockText = 1; P.showQuadText = 0; P.showLabels = 1; P.beatDecimals = 3;
+    P.showClockText = 1; P.showQuadText = 0; P.showLabels = 1; P.beatDecimals = 1;
     return P;
 }
 

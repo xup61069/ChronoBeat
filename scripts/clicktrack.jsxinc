@@ -51,7 +51,7 @@ var ChronoBeatClick = (function () {
             power++;
             if (power > 18) {
                 var chunk = silenceBlock(18);
-                var count = rem;
+                var count = 2 * rem; // rem now counts blocks of 2^19 samples.
                 while (count-- > 0) out.push(chunk);
                 break;
             }

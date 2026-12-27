@@ -294,13 +294,18 @@ static PF_Err About(PF_InData *in_data, PF_OutData *out_data, PF_ParamDef *param
     return PF_Err_NONE;
 }
 
+// Registered at setup, used only for main-thread UI updates.
+static AEGP_PluginID pluginId = 0;
+
 static PF_Err GlobalSetup(PF_InData *in_dataP, PF_OutData *out_data, PF_ParamDef *params[], PF_LayerDef *output)
 {
+    AEFX_SuiteScoper<AEGP_UtilitySuite6> utility(in_dataP, kAEGPUtilitySuite, kAEGPUtilitySuiteVersion6, out_data);
+    Check(utility->AEGP_RegisterWithAEGP(nullptr, CHRONO_NAME, &pluginId));
     out_data->my_version = PF_VERSION(CHRONO_MAJOR_VERSION, CHRONO_MINOR_VERSION, CHRONO_BUG_VERSION, CHRONO_STAGE_VERSION, CHRONO_BUILD_VERSION);
-    out_data->out_flags = PF_OutFlag_DEEP_COLOR_AWARE |
+    out_data->out_flags = PF_OutFlag_DEEP_COLOR_AWARE | PF_OutFlag_SEND_UPDATE_PARAMS_UI |
                           PF_OutFlag_NON_PARAM_VARY |     // output changes with time even on a still layer
                           PF_OutFlag_WIDE_TIME_INPUT;     // Animated BPM samples BPM at other times
-    out_data->out_flags2 = PF_OutFlag2_FLOAT_COLOR_AWARE |
+    out_data->out_flags2 = PF_OutFlag2_FLOAT_COLOR_AWARE | PF_OutFlag2_PARAM_GROUP_START_COLLAPSED_FLAG |
                            PF_OutFlag2_SUPPORTS_SMART_RENDER |
                            PF_OutFlag2_SUPPORTS_THREADED_RENDERING |
                            PF_OutFlag2_SUPPORTS_GPU_RENDER_F32 |
@@ -319,209 +324,264 @@ static PF_Err ParamsSetup(PF_InData *in_data, PF_OutData *out_data, PF_ParamDef 
 
     // ---------------- Tempo ----------------
     AEFX_CLR_STRUCT(def);
-    PF_ADD_TOPIC("Tempo", P_TOP_TEMPO);
+    PF_ADD_TOPIC("節奏", P_TOP_TEMPO);
 
     AEFX_CLR_STRUCT(def);
     PF_ADD_FLOAT_SLIDERX("BPM", 1.0, 1000.0, 40.0, 300.0, DEF_BPM, 2, PF_ValueDisplayFlag_NONE, 0, P_BPM);
 
     AEFX_CLR_STRUCT(def);
-    PF_ADD_FLOAT_SLIDERX("Beats per Measure", 1.0, 32.0, 1.0, 32.0, DEF_BEATS, 0, PF_ValueDisplayFlag_NONE, 0, P_BEATS);
+    PF_ADD_FLOAT_SLIDERX("每小節拍數", 1.0, 32.0, 1.0, 32.0, DEF_BEATS, 0, PF_ValueDisplayFlag_NONE, 0, P_BEATS);
 
     AEFX_CLR_STRUCT(def);
-    PF_ADD_FLOAT_SLIDERX("Beat Level", 1.0, 16.0, 1.0, 16.0, DEF_BEATLEVEL, 0, PF_ValueDisplayFlag_NONE, 0, P_BEATLEVEL);
+    PF_ADD_FLOAT_SLIDERX("舊版拍速", 1.0, 16.0, 1.0, 16.0, DEF_BEATLEVEL, 0, PF_ValueDisplayFlag_NONE, 0, P_BEATLEVEL);
 
     AEFX_CLR_STRUCT(def);
-    PF_ADD_CHECKBOX("Animated BPM", "", FALSE, 0, P_ANIMATED);
+    PF_ADD_CHECKBOX("變速積分", "", FALSE, 0, P_ANIMATED);
 
     AEFX_CLR_STRUCT(def);
-    PF_ADD_FLOAT_SLIDERX("Beat Offset", -64.0, 64.0, -8.0, 8.0, DEF_BEAT_OFFSET, 2, PF_ValueDisplayFlag_NONE, 0, P_BEAT_OFFSET);
+    PF_ADD_FLOAT_SLIDERX("拍點偏移", -64.0, 64.0, -8.0, 8.0, DEF_BEAT_OFFSET, 2, PF_ValueDisplayFlag_NONE, 0, P_BEAT_OFFSET);
 
     TOPIC_END(P_END_TEMPO);
 
     // ---------------- Backdrop & Colors ----------------
     AEFX_CLR_STRUCT(def);
     def.flags = PF_ParamFlag_START_COLLAPSED;
-    PF_ADD_TOPIC("Backdrop & Colors", P_TOP_BACKDROP);
+    PF_ADD_TOPIC("背景與配色", P_TOP_BACKDROP);
 
     AEFX_CLR_STRUCT(def);
-    PF_ADD_POPUP("Backdrop", 3, DEF_BACKDROP_MODE, "Off|Disc|Full Frame", P_BACKDROP_MODE);
+    PF_ADD_POPUP("背景", 3, DEF_BACKDROP_MODE, "無|底板|全畫面", P_BACKDROP_MODE);
 
     AEFX_CLR_STRUCT(def);
-    PF_ADD_FLOAT_SLIDERX("Backdrop Radius", 1.0, 500.0, 1.0, 200.0, DEF_BACKDROP_RADIUS, 1, PF_ValueDisplayFlag_NONE, 0, P_BACKDROP_RADIUS);
+    PF_ADD_FLOAT_SLIDERX("背景半徑", 1.0, 500.0, 1.0, 200.0, DEF_BACKDROP_RADIUS, 1, PF_ValueDisplayFlag_NONE, 0, P_BACKDROP_RADIUS);
 
     AEFX_CLR_STRUCT(def);
-    PF_ADD_FLOAT_SLIDERX("Backdrop Opacity", 0.0, 100.0, 0.0, 100.0, DEF_BACKDROP_OPACITY, 1, PF_ValueDisplayFlag_PERCENT, 0, P_BACKDROP_OPACITY);
+    PF_ADD_FLOAT_SLIDERX("背景不透明度", 0.0, 100.0, 0.0, 100.0, DEF_BACKDROP_OPACITY, 1, PF_ValueDisplayFlag_PERCENT, 0, P_BACKDROP_OPACITY);
 
     AEFX_CLR_STRUCT(def);
-    PF_ADD_COLOR("Base Color", 14, 13, 28, P_BASE_COLOR);
+    PF_ADD_COLOR("底色", 14, 13, 28, P_BASE_COLOR);
 
     AEFX_CLR_STRUCT(def);
-    PF_ADD_COLOR("Contrast Color", 214, 239, 249, P_CONTRAST_COLOR);
+    PF_ADD_COLOR("主色", 214, 239, 249, P_CONTRAST_COLOR);
 
     AEFX_CLR_STRUCT(def);
-    PF_ADD_COLOR("Accent Color", 214, 24, 60, P_ACCENT_COLOR);
+    PF_ADD_COLOR("強調色", 214, 24, 60, P_ACCENT_COLOR);
 
     AEFX_CLR_STRUCT(def);
-    PF_ADD_COLOR("Text Color", 255, 255, 255, P_TEXT_COLOR);
+    PF_ADD_COLOR("文字顏色", 255, 255, 255, P_TEXT_COLOR);
 
     TOPIC_END(P_END_BACKDROP);
 
     // ---------------- Clock Face ----------------
-    TOPIC_BEGIN("Clock Face", P_TOP_CLOCK, 1);
+    TOPIC_BEGIN("時鐘", P_TOP_CLOCK, 1);
 
     AEFX_CLR_STRUCT(def);
-    PF_ADD_CHECKBOX("Guide Ticks", "", TRUE, 0, P_SHOW_TICKS);
+    PF_ADD_CHECKBOX("刻度", "", TRUE, 0, P_SHOW_TICKS);
 
     AEFX_CLR_STRUCT(def);
-    PF_ADD_FLOAT_SLIDERX("Sub-steps per Beat", 1.0, 12.0, 1.0, 12.0, DEF_SUBSTEPS, 0, PF_ValueDisplayFlag_NONE, 0, P_SUBSTEPS);
+    PF_ADD_FLOAT_SLIDERX("每拍細分", 1.0, 12.0, 1.0, 12.0, DEF_SUBSTEPS, 0, PF_ValueDisplayFlag_NONE, 0, P_SUBSTEPS);
 
     AEFX_CLR_STRUCT(def);
-    PF_ADD_CHECKBOX("Pulse Ring", "", TRUE, 0, P_SHOW_PULSE);
+    PF_ADD_CHECKBOX("脈衝環", "", TRUE, 0, P_SHOW_PULSE);
 
     AEFX_CLR_STRUCT(def);
-    PF_ADD_FLOAT_SLIDERX("Ring Outer Radius", 10.0, 200.0, 20.0, 160.0, DEF_RING_OUTER, 1, PF_ValueDisplayFlag_NONE, 0, P_RING_OUTER);
+    PF_ADD_FLOAT_SLIDERX("外圈半徑", 10.0, 200.0, 20.0, 160.0, DEF_RING_OUTER, 1, PF_ValueDisplayFlag_NONE, 0, P_RING_OUTER);
 
     AEFX_CLR_STRUCT(def);
-    PF_ADD_FLOAT_SLIDERX("Ring Width", 1.0, 120.0, 1.0, 80.0, DEF_RING_WIDTH, 1, PF_ValueDisplayFlag_NONE, 0, P_RING_WIDTH);
+    PF_ADD_FLOAT_SLIDERX("環寬", 1.0, 120.0, 1.0, 80.0, DEF_RING_WIDTH, 1, PF_ValueDisplayFlag_NONE, 0, P_RING_WIDTH);
 
     AEFX_CLR_STRUCT(def);
-    PF_ADD_FLOAT_SLIDERX("Ring Feather", 0.0, 30.0, 0.0, 12.0, DEF_RING_FEATHER, 1, PF_ValueDisplayFlag_NONE, 0, P_RING_FEATHER);
+    PF_ADD_FLOAT_SLIDERX("羽化", 0.0, 30.0, 0.0, 12.0, DEF_RING_FEATHER, 1, PF_ValueDisplayFlag_NONE, 0, P_RING_FEATHER);
 
     AEFX_CLR_STRUCT(def);
-    PF_ADD_FLOAT_SLIDERX("Ring Fade Power", 0.2, 6.0, 0.2, 4.0, DEF_RING_FADE, 2, PF_ValueDisplayFlag_NONE, 0, P_RING_FADE);
+    PF_ADD_FLOAT_SLIDERX("衰減速度", 0.2, 6.0, 0.2, 4.0, DEF_RING_FADE, 2, PF_ValueDisplayFlag_NONE, 0, P_RING_FADE);
 
     AEFX_CLR_STRUCT(def);
-    PF_ADD_FLOAT_SLIDERX("Ring Base Opacity", 0.0, 100.0, 0.0, 100.0, DEF_RING_BASE, 1, PF_ValueDisplayFlag_PERCENT, 0, P_RING_BASE);
+    PF_ADD_FLOAT_SLIDERX("最低亮度", 0.0, 100.0, 0.0, 100.0, DEF_RING_BASE, 1, PF_ValueDisplayFlag_PERCENT, 0, P_RING_BASE);
 
     AEFX_CLR_STRUCT(def);
-    PF_ADD_CHECKBOX("Hands", "", TRUE, 0, P_SHOW_HANDS);
+    PF_ADD_CHECKBOX("指針", "", TRUE, 0, P_SHOW_HANDS);
 
     AEFX_CLR_STRUCT(def);
-    PF_ADD_FLOAT_SLIDERX("Long Hand Inner Radius", 0.0, 300.0, 0.0, 120.0, DEF_LONG_INNER, 1, PF_ValueDisplayFlag_NONE, 0, P_LONG_INNER);
+    PF_ADD_FLOAT_SLIDERX("長針起點", 0.0, 300.0, 0.0, 120.0, DEF_LONG_INNER, 1, PF_ValueDisplayFlag_NONE, 0, P_LONG_INNER);
 
     AEFX_CLR_STRUCT(def);
-    PF_ADD_FLOAT_SLIDERX("Long Hand Width", 0.5, 40.0, 0.5, 20.0, DEF_LONG_WIDTH, 1, PF_ValueDisplayFlag_NONE, 0, P_LONG_WIDTH);
+    PF_ADD_FLOAT_SLIDERX("長針粗細", 0.5, 40.0, 0.5, 20.0, DEF_LONG_WIDTH, 1, PF_ValueDisplayFlag_NONE, 0, P_LONG_WIDTH);
 
     AEFX_CLR_STRUCT(def);
-    PF_ADD_FLOAT_SLIDERX("Short Hand Inner Radius", 0.0, 300.0, 0.0, 120.0, DEF_SHORT_INNER, 1, PF_ValueDisplayFlag_NONE, 0, P_SHORT_INNER);
+    PF_ADD_FLOAT_SLIDERX("短針起點", 0.0, 300.0, 0.0, 120.0, DEF_SHORT_INNER, 1, PF_ValueDisplayFlag_NONE, 0, P_SHORT_INNER);
 
     AEFX_CLR_STRUCT(def);
-    PF_ADD_FLOAT_SLIDERX("Short Hand Length", 1.0, 400.0, 10.0, 160.0, DEF_SHORT_OUTER, 1, PF_ValueDisplayFlag_NONE, 0, P_SHORT_OUTER);
+    PF_ADD_FLOAT_SLIDERX("短針終點", 1.0, 400.0, 10.0, 160.0, DEF_SHORT_OUTER, 1, PF_ValueDisplayFlag_NONE, 0, P_SHORT_OUTER);
 
     AEFX_CLR_STRUCT(def);
-    PF_ADD_FLOAT_SLIDERX("Short Hand Width", 0.5, 40.0, 0.5, 20.0, DEF_SHORT_WIDTH, 1, PF_ValueDisplayFlag_NONE, 0, P_SHORT_WIDTH);
+    PF_ADD_FLOAT_SLIDERX("短針粗細", 0.5, 40.0, 0.5, 20.0, DEF_SHORT_WIDTH, 1, PF_ValueDisplayFlag_NONE, 0, P_SHORT_WIDTH);
 
     AEFX_CLR_STRUCT(def);
-    PF_ADD_FLOAT_SLIDERX("Short Hand Taper", 0.0, 100.0, 0.0, 100.0, DEF_SHORT_TAPER, 0, PF_ValueDisplayFlag_PERCENT, 0, P_SHORT_TAPER);
+    PF_ADD_FLOAT_SLIDERX("短針收尖", 0.0, 100.0, 0.0, 100.0, DEF_SHORT_TAPER, 0, PF_ValueDisplayFlag_PERCENT, 0, P_SHORT_TAPER);
 
     AEFX_CLR_STRUCT(def);
-    PF_ADD_CHECKBOX("Sweep Trail", "", TRUE, 0, P_SHOW_TRAIL);
+    PF_ADD_CHECKBOX("拖尾", "", TRUE, 0, P_SHOW_TRAIL);
 
     AEFX_CLR_STRUCT(def);
-    PF_ADD_FLOAT_SLIDERX("Trail Length", 0.0, 359.0, 0.0, 180.0, DEF_TRAIL_LENGTH, 1, PF_ValueDisplayFlag_NONE, 0, P_TRAIL_LENGTH);
+    PF_ADD_FLOAT_SLIDERX("拖尾角度", 0.0, 359.0, 0.0, 180.0, DEF_TRAIL_LENGTH, 1, PF_ValueDisplayFlag_NONE, 0, P_TRAIL_LENGTH);
 
     AEFX_CLR_STRUCT(def);
-    PF_ADD_FLOAT_SLIDERX("Trail Opacity", 0.0, 100.0, 0.0, 100.0, DEF_TRAIL_OPACITY, 1, PF_ValueDisplayFlag_PERCENT, 0, P_TRAIL_OPACITY);
+    PF_ADD_FLOAT_SLIDERX("拖尾不透明度", 0.0, 100.0, 0.0, 100.0, DEF_TRAIL_OPACITY, 1, PF_ValueDisplayFlag_PERCENT, 0, P_TRAIL_OPACITY);
 
     TOPIC_END(P_END_CLOCK);
 
     // ---------------- Quadrant Dial ----------------
-    TOPIC_BEGIN("Quadrant Dial (Sound Sync)", P_TOP_QUAD, 1);
+    TOPIC_BEGIN("mozuya同步表盤", P_TOP_QUAD, 1);
 
     AEFX_CLR_STRUCT(def);
-    PF_ADD_CHECKBOX("Quadrant Dial", "", FALSE, 0, P_SHOW_QUAD);
+    PF_ADD_CHECKBOX("舊版表盤", "", FALSE, 0, P_SHOW_QUAD);
 
     AEFX_CLR_STRUCT(def);
-    PF_ADD_FLOAT_SLIDERX("Dial Radius", 5.0, 200.0, 10.0, 100.0, DEF_QUAD_RADIUS, 1, PF_ValueDisplayFlag_NONE, 0, P_QUAD_RADIUS);
+    PF_ADD_FLOAT_SLIDERX("表盤半徑", 5.0, 200.0, 10.0, 100.0, DEF_QUAD_RADIUS, 1, PF_ValueDisplayFlag_NONE, 0, P_QUAD_RADIUS);
 
     AEFX_CLR_STRUCT(def);
-    PF_ADD_FLOAT_SLIDERX("Dial Outline Width", 0.5, 20.0, 0.5, 8.0, DEF_QUAD_LINE, 2, PF_ValueDisplayFlag_NONE, 0, P_QUAD_LINE);
+    PF_ADD_FLOAT_SLIDERX("外框粗細", 0.5, 20.0, 0.5, 8.0, DEF_QUAD_LINE, 2, PF_ValueDisplayFlag_NONE, 0, P_QUAD_LINE);
 
     AEFX_CLR_STRUCT(def);
-    PF_ADD_FLOAT_SLIDERX("Wedge Opacity", 0.0, 100.0, 0.0, 100.0, DEF_QUAD_WEDGE_OPACITY, 1, PF_ValueDisplayFlag_PERCENT, 0, P_QUAD_WEDGE_OPACITY);
+    PF_ADD_FLOAT_SLIDERX("扇形不透明度", 0.0, 100.0, 0.0, 100.0, DEF_QUAD_WEDGE_OPACITY, 1, PF_ValueDisplayFlag_PERCENT, 0, P_QUAD_WEDGE_OPACITY);
 
     AEFX_CLR_STRUCT(def);
-    PF_ADD_FLOAT_SLIDERX("Dial Hand Width", 0.5, 20.0, 0.5, 8.0, DEF_QUAD_HAND, 2, PF_ValueDisplayFlag_NONE, 0, P_QUAD_HAND);
+    PF_ADD_FLOAT_SLIDERX("表針粗細", 0.5, 20.0, 0.5, 8.0, DEF_QUAD_HAND, 2, PF_ValueDisplayFlag_NONE, 0, P_QUAD_HAND);
 
     AEFX_CLR_STRUCT(def);
-    PF_ADD_COLOR("Quadrant 1 Color", 212, 212, 212, P_Q1_COLOR);
+    PF_ADD_COLOR("拍色一", 212, 212, 212, P_Q1_COLOR);
 
     AEFX_CLR_STRUCT(def);
-    PF_ADD_COLOR("Quadrant 2 Color", 173, 132, 132, P_Q2_COLOR);
+    PF_ADD_COLOR("拍色二", 173, 132, 132, P_Q2_COLOR);
 
     AEFX_CLR_STRUCT(def);
-    PF_ADD_COLOR("Quadrant 3 Color", 132, 173, 132, P_Q3_COLOR);
+    PF_ADD_COLOR("拍色三", 132, 173, 132, P_Q3_COLOR);
 
     AEFX_CLR_STRUCT(def);
-    PF_ADD_COLOR("Quadrant 4 Color", 132, 132, 173, P_Q4_COLOR);
+    PF_ADD_COLOR("拍色四", 132, 132, 173, P_Q4_COLOR);
 
     TOPIC_END(P_END_QUAD);
 
     // ---------------- Readouts ----------------
-    TOPIC_BEGIN("Readouts", P_TOP_TEXT, 1);
+    TOPIC_BEGIN("讀數", P_TOP_TEXT, 1);
 
     AEFX_CLR_STRUCT(def);
-    PF_ADD_CHECKBOX("Clock Readouts", "", TRUE, 0, P_SHOW_CLOCK_TEXT);
+    PF_ADD_CHECKBOX("顯示讀數", "", TRUE, 0, P_SHOW_CLOCK_TEXT);
 
     AEFX_CLR_STRUCT(def);
-    PF_ADD_FLOAT_SLIDERX("Beat Decimals", 0.0, 4.0, 0.0, 4.0, DEF_BEAT_DECIMALS, 0, PF_ValueDisplayFlag_NONE, 0, P_BEAT_DECIMALS);
+    PF_ADD_FLOAT_SLIDERX("拍數小數位", 0.0, 4.0, 0.0, 4.0, DEF_BEAT_DECIMALS, 0, PF_ValueDisplayFlag_NONE, 0, P_BEAT_DECIMALS);
 
     AEFX_CLR_STRUCT(def);
-    PF_ADD_CHECKBOX("Labels & Meter Suffix", "", TRUE, 0, P_SHOW_LABELS);
+    PF_ADD_CHECKBOX("標籤與拍號", "", TRUE, 0, P_SHOW_LABELS);
 
     AEFX_CLR_STRUCT(def);
-    PF_ADD_CHECKBOX("Quadrant Readouts", "", FALSE, 0, P_SHOW_QUAD_TEXT);
+    PF_ADD_CHECKBOX("舊版表盤讀數", "", FALSE, 0, P_SHOW_QUAD_TEXT);
 
     TOPIC_END(P_END_TEXT);
 
     // ---------------- Layout & Composite ----------------
-    TOPIC_BEGIN("Layout & Composite", P_TOP_LAYOUT, 1);
+    TOPIC_BEGIN("位置與合成", P_TOP_LAYOUT, 1);
 
     AEFX_CLR_STRUCT(def);
-    PF_ADD_FLOAT_SLIDERX("Center X", -100.0, 200.0, 0.0, 100.0, 50.0, 1, PF_ValueDisplayFlag_PERCENT, 0, P_CENTER_X);
+    PF_ADD_FLOAT_SLIDERX("水平中心", -100.0, 200.0, 0.0, 100.0, 50.0, 1, PF_ValueDisplayFlag_PERCENT, 0, P_CENTER_X);
 
     AEFX_CLR_STRUCT(def);
-    PF_ADD_FLOAT_SLIDERX("Center Y", -100.0, 200.0, 0.0, 100.0, 50.0, 1, PF_ValueDisplayFlag_PERCENT, 0, P_CENTER_Y);
+    PF_ADD_FLOAT_SLIDERX("垂直中心", -100.0, 200.0, 0.0, 100.0, 50.0, 1, PF_ValueDisplayFlag_PERCENT, 0, P_CENTER_Y);
 
     AEFX_CLR_STRUCT(def);
-    PF_ADD_FLOAT_SLIDERX("Size", 10.0, 1000.0, 10.0, 400.0, 100.0, 1, PF_ValueDisplayFlag_PERCENT, 0, P_SIZE);
+    PF_ADD_FLOAT_SLIDERX("大小", 10.0, 1000.0, 10.0, 400.0, 100.0, 1, PF_ValueDisplayFlag_PERCENT, 0, P_SIZE);
 
     AEFX_CLR_STRUCT(def);
-    PF_ADD_FLOAT_SLIDERX("Opacity", 0.0, 100.0, 0.0, 100.0, 100.0, 1, PF_ValueDisplayFlag_PERCENT, 0, P_OPACITY);
+    PF_ADD_FLOAT_SLIDERX("不透明度", 0.0, 100.0, 0.0, 100.0, 100.0, 1, PF_ValueDisplayFlag_PERCENT, 0, P_OPACITY);
 
     AEFX_CLR_STRUCT(def);
-    PF_ADD_CHECKBOX("Composite Over Source", "", TRUE, 0, P_OVER_SOURCE);
+    PF_ADD_CHECKBOX("疊加原圖", "", TRUE, 0, P_OVER_SOURCE);
 
     TOPIC_END(P_END_LAYOUT);
 
     // Keep the first 60 disk IDs and indices stable for saved projects.
     AEFX_CLR_STRUCT(def);
-    PF_ADD_CHECKBOX("Reverse", "", FALSE, 0, P_REVERSE);
+    PF_ADD_CHECKBOX("反向", "", FALSE, 0, P_REVERSE);
 
     AEFX_CLR_STRUCT(def);
-    PF_ADD_FLOAT_SLIDERX("Swing", 50.0, 75.0, 50.0, 75.0, 50.0, 1, PF_ValueDisplayFlag_PERCENT, 0, P_SWING);
+    PF_ADD_FLOAT_SLIDERX("搖擺", 50.0, 75.0, 50.0, 75.0, 50.0, 1, PF_ValueDisplayFlag_PERCENT, 0, P_SWING);
 
     AEFX_CLR_STRUCT(def);
-    PF_ADD_POPUP("Beat Unit", 8, 1, "Legacy|1|2|4|8|16|32|64", P_DENOMINATOR);
+    PF_ADD_POPUP("拍號分母", 8, 4, "舊版|1|2|4|8|16|32|64", P_DENOMINATOR);
 
-    TOPIC_BEGIN("MIDI Map", P_TOP_MIDI, 1);
+    TOPIC_BEGIN("MIDI節拍對應", P_TOP_MIDI, 1);
     AEFX_CLR_STRUCT(def);
-    PF_ADD_CHECKBOX("Use MIDI Map", "", FALSE, 0, P_MIDI_ENABLE);
+    PF_ADD_CHECKBOX("使用拍數映射", "", FALSE, 0, P_MIDI_ENABLE);
     AEFX_CLR_STRUCT(def);
-    PF_ADD_FLOAT_SLIDERX("MIDI Total Beats", -1000000, 1000000, 0, 1024, 0, 3, PF_ValueDisplayFlag_NONE, 0, P_MIDI_TOTAL);
+    PF_ADD_FLOAT_SLIDERX("累計拍數", -1000000, 1000000, 0, 1024, 0, 3, PF_ValueDisplayFlag_NONE, 0, P_MIDI_TOTAL);
     AEFX_CLR_STRUCT(def);
-    PF_ADD_FLOAT_SLIDERX("MIDI Beat Origin", -1000000, 1000000, 0, 1024, 0, 3, PF_ValueDisplayFlag_NONE, 0, P_MIDI_ORIGIN);
+    PF_ADD_FLOAT_SLIDERX("起始拍數", -1000000, 1000000, 0, 1024, 0, 3, PF_ValueDisplayFlag_NONE, 0, P_MIDI_ORIGIN);
     AEFX_CLR_STRUCT(def);
-    PF_ADD_FLOAT_SLIDERX("MIDI Bar Index", -1000000, 1000000, 0, 256, 0, 0, PF_ValueDisplayFlag_NONE, 0, P_MIDI_BAR);
+    PF_ADD_FLOAT_SLIDERX("小節偏移", -1000000, 1000000, 0, 256, 0, 0, PF_ValueDisplayFlag_NONE, 0, P_MIDI_BAR);
     TOPIC_END(P_END_MIDI);
 
     AEFX_CLR_STRUCT(def);
-    PF_ADD_POPUP("Style", 5, 1, "Clock and Dial|Timeline|Orbit|Bounce|Pendulum", P_STYLE);
+    def.flags = PF_ParamFlag_SUPERVISE;
+    PF_ADD_POPUP("樣式", 7, 1, "時鐘|時間軸|軌道|彈跳|鐘擺|mozuya 同步表盤|混合", P_STYLE);
+    // AE projects and scripts depend on the first 70 indices.
+    PF_ADD_FLOAT_SLIDERX("軌道高度", 4, 20, 4, 20, 14, 1, 0, 0, P_TRACK_HEIGHT);
+    PF_ADD_FLOAT_SLIDERX("游標寬度", 1, 7, 1, 7, 2.7, 1, 0, 0, P_CURSOR_WIDTH);
+    PF_ADD_FLOAT_SLIDERX("拍點半徑", 2, 11, 2, 11, 9, 1, 0, 0, P_NODE_RADIUS);
+    PF_ADD_FLOAT_SLIDERX("衛星半徑", 1, 7, 1, 7, 5.4, 1, 0, 0, P_SATELLITE_RADIUS);
+    PF_ADD_FLOAT_SLIDERX("彈跳高度", 10, 80, 10, 80, 65, 1, 0, 0, P_BOUNCE_HEIGHT);
+    PF_ADD_FLOAT_SLIDERX("球體半徑", 3, 14, 3, 14, 9, 1, 0, 0, P_BALL_RADIUS);
+    PF_ADD_FLOAT_SLIDERX("擺幅角度", 12, 44, 12, 44, 41.4, 1, 0, 0, P_ARM_ANGLE);
+    PF_ADD_FLOAT_SLIDERX("砝碼位置", 30, 96, 30, 96, 78, 1, 0, 0, P_WEIGHT_POSITION);
     out_data->num_params = P_NUM_PARAMS;
     return PF_Err_NONE;
 }
 
 // ---------------------------------------------------------------------------------------------
+// Hiding a stream preserves its values and keyframes.
+static bool Visible(int id, int choice, bool oldDial, bool mapped, bool legacy) {
+    if (id >= P_TRACK_HEIGHT) return (id - P_TRACK_HEIGHT) / 2 + 2 == choice;
+    switch (id) {
+    case P_TOP_CLOCK: return choice == 1 || choice == 7;
+    case P_TOP_QUAD: return choice >= 6 || (choice == 1 && oldDial);
+    case P_SHOW_QUAD: case P_SHOW_QUAD_TEXT: return choice == 1 && oldDial;
+    case P_BEAT_DECIMALS: return choice == 1;
+    case P_BACKDROP_RADIUS: return choice == 1 || choice >= 6;
+    case P_BEATLEVEL: return legacy && !mapped;
+    case P_ANIMATED: return !mapped;
+    case P_MIDI_TOTAL: case P_MIDI_ORIGIN: case P_MIDI_BAR: return mapped;
+    case P_CONTRAST_COLOR: case P_ACCENT_COLOR: return choice != 6;
+    default: return true;
+    }
+}
+
+static PF_Err UpdateUI(PF_InData *in, PF_OutData *out, PF_ParamDef *params[]) {
+    const int choice = params[P_STYLE]->u.pd.value;
+    const bool oldDial = params[P_SHOW_QUAD]->u.bd.value || params[P_SHOW_QUAD_TEXT]->u.bd.value;
+    const bool mapped = params[P_MIDI_ENABLE]->u.bd.value != 0;
+    const bool legacy = params[P_DENOMINATOR]->u.pd.value == 1;
+    AEFX_SuiteScoper<AEGP_PFInterfaceSuite1> pf(in, kAEGPPFInterfaceSuite, kAEGPPFInterfaceSuiteVersion1, out);
+    AEFX_SuiteScoper<AEGP_EffectSuite5> effects(in, kAEGPEffectSuite, kAEGPEffectSuiteVersion5, out);
+    AEFX_SuiteScoper<AEGP_StreamSuite6> streams(in, kAEGPStreamSuite, kAEGPStreamSuiteVersion6, out);
+    AEFX_SuiteScoper<AEGP_DynamicStreamSuite4> dyn(in, kAEGPDynamicStreamSuite, kAEGPDynamicStreamSuiteVersion4, out);
+    AEGP_EffectRefH effect = nullptr;
+    Check(pf->AEGP_GetNewEffectForEffect(pluginId, in->effect_ref, &effect));
+    auto update = [&](int id) {
+        const bool hide = !Visible(id, choice, oldDial, mapped, legacy);
+        AEGP_StreamRefH stream = nullptr;
+        if (streams->AEGP_GetNewEffectStreamByIndex(pluginId, effect, id, &stream)) return;
+        AEGP_DynStreamFlags flags = 0;
+        if (!dyn->AEGP_GetDynamicStreamFlags(stream, &flags) &&
+            bool(flags & AEGP_DynStreamFlag_HIDDEN) != hide)
+            dyn->AEGP_SetDynamicStreamFlag(stream, AEGP_DynStreamFlag_HIDDEN, FALSE, hide);
+        streams->AEGP_DisposeStream(stream);
+    };
+    for (int id : {P_TOP_CLOCK, P_TOP_QUAD, P_SHOW_QUAD, P_SHOW_QUAD_TEXT, P_BEAT_DECIMALS,
+                   P_BEATLEVEL, P_ANIMATED, P_BACKDROP_RADIUS, P_CONTRAST_COLOR, P_ACCENT_COLOR,
+                   P_MIDI_TOTAL, P_MIDI_ORIGIN, P_MIDI_BAR}) update(id);
+    for (int id = P_TRACK_HEIGHT; id < P_NUM_PARAMS; ++id) update(id);
+    return effects->AEGP_DisposeEffect(effect);
+}
+
 // PreRender
 
 static void DisposePreRenderData(void *pv)
@@ -594,7 +654,20 @@ static PF_Err PreRender(PF_InData *in, PF_OutData *out, PF_PreRenderExtra *extra
     p.beatDecimals = int(round(param.slider(P_BEAT_DECIMALS)));
     p.showLabels = param.enabled(P_SHOW_LABELS);
     p.showQuadText = param.enabled(P_SHOW_QUAD_TEXT);
-    p.style = int(chrono::clampf(float(param.popup(P_STYLE) - 1), 0, 4));
+    const int choice = param.popup(P_STYLE);
+    if (choice >= 2 && choice <= 5) {
+        p.style = choice - 1;
+        const int first = P_TRACK_HEIGHT + 2 * (choice - 2);
+        p.styleA = param.slider(first);
+        p.styleB = param.slider(first + 1);
+        p.showQuadText = 0;
+    } else if (choice == 6 || choice == 7) {
+        p.showQuad = 1;
+        p.showQuadText = p.showClockText;
+        p.showClockText = 0;
+        if (choice == 6)
+            p.showTicks = p.showHands = p.showTrail = p.showPulse = 0;
+    }
 
     // A generator can draw anywhere in the layer, even on empty input.
     // AE requests and world origins are in downsampled pixels.
@@ -828,6 +901,12 @@ extern "C" DllExport PF_Err EffectMain(PF_Cmd cmd, PF_InData *in_data, PF_OutDat
             break;
         case PF_Cmd_PARAMS_SETUP:
             err = ParamsSetup(in_data, out_data, params, output);
+            break;
+        case PF_Cmd_UPDATE_PARAMS_UI:
+            err = UpdateUI(in_data, out_data, params);
+            break;
+        case PF_Cmd_USER_CHANGED_PARAM:
+            out_data->out_flags |= PF_OutFlag_REFRESH_UI;
             break;
         case PF_Cmd_GPU_DEVICE_SETUP:
             err = GPUDeviceSetup(in_data, out_data, (PF_GPUDeviceSetupExtra *)extra);

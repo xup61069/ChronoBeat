@@ -237,7 +237,12 @@ static const Glyph font[] = {
       {92, 72, 106, 88},
       {106, 88, 108, 120},
       {108, 120, 108, 194}}}, // m
-    {1, {{20, 100, 84, 100}}} // minus
+    {1, {{20, 100, 84, 100}}}, // minus
+    {4, {{88,16,14,16},{14,16,80,98},{80,98,14,186},{14,186,88,186}}}, // total
+    {2, {{32,70,32,188},{32,106,82,70}}}, // r
+    {9, {{12,34,28,10},{28,10,44,34},{44,34,28,58},{28,58,12,34},
+         {64,166,80,142},{80,142,96,166},{96,166,80,190},{80,190,64,166},{10,186,96,14}}} // %
+
 };
 
 struct Vector {
@@ -255,7 +260,7 @@ struct Frame {
     Vector hand, small, dial, start;
     Vector moving;
     int current;
-    int downbeat, quadrant, steps, beats, lines, runCount;
+    int downbeat, sectorColor, steps, beats, lines, runCount;
     Run runs[12];
 };
 static_assert(sizeof(Frame) < 3900, "Keep CUDA arguments below 4 KB");
@@ -270,10 +275,10 @@ inline void layout(Frame &f, const char *str, float right, float top, float heig
                    float maxWidth, bool centered = false) {
     Run &run = f.runs[f.runCount++];
     float width = 0;
-    const char symbols[] = "0123456789./beatpm-";
+    const char symbols[] = "0123456789./beatpm-Sr%";
     while (*str && run.count < 16) {
         int id = 0;
-        while (id < 18 && symbols[id] != *str)
+        while (id < 21 && symbols[id] != *str)
             ++id;
         run.ids[run.count] = (unsigned char)id;
         run.pen[run.count++] = width;
@@ -311,6 +316,28 @@ inline void number(Frame &f, double value, int decimals, float x, float y, float
     if (negative)
         text[--i] = '-';
     layout(f, text + i, x, y, h, stroke, width, centered);
+}
+
+// Centre a label and value as a unit. Numbers shrink independently on long timelines.
+inline void counter(Frame &f, const char *label, double value, float x, float top, float h, float width) {
+    const float labelH = h * .76f;
+    layout(f, label, 0, top + h * .12f, labelH, labelH * .12f, width * .41f);
+    Run &a = f.runs[f.runCount - 1];
+    const float gap = h * .24f;
+    number(f, value, 0, 0, top, h, h * .13f, width + a.left - gap);
+    Run &b = f.runs[f.runCount - 1];
+    float right = x + (gap - a.left - b.left) * .5f;
+    auto move = [](Run &run, float dx) {
+        run.left += dx;
+        run.right += dx;
+        for (int j = 0; j < run.count; ++j) run.pen[j] += dx;
+    };
+    move(a, right + b.left - gap);
+    move(b, right);
+}
+
+inline void barNumber(Frame &f, double bar, float x, float top, float h, float width) {
+    counter(f, "bar", bar, x, top, h, width);
 }
 
 // The numerator and denominator each fit in two digits (32/64 maximum).
@@ -360,8 +387,9 @@ inline Frame prepare(const RenderParams &input) {
     double total = metered ? floor(snapBeat(p.totalOffset) + beat) : beat;
     f.phase = (float)phase;
     f.progress = (float)progress;
-    f.quadrant = (int)(progress * 4) % 4;
-    f.start = direction(f.quadrant * .25);
+    f.current = (int)index;
+    f.sectorColor = f.current % 4;
+    f.start = direction(index / bar);
     f.hand = direction(phase);
     f.dial = direction(progress);
     f.small = metered ? f.dial : direction(count / bar);
@@ -371,31 +399,49 @@ inline Frame prepare(const RenderParams &input) {
     f.beats = (int)bar;
     f.lines = f.steps * f.beats;
     if (p.style) {
-        f.current = (int)index;
         f.radius = 121 + 2*f.px;
-        if (p.style == 3) {
+        // Keep a zero-initialized parameter block useful to standalone hosts.
+        auto control = [](float value, float fallback, float lo, float hi) {
+            return value > 0 ? clampf(value, lo, hi) : fallback;
+        };
+        if (p.style == 1) {
+            p.styleA = control(p.styleA, 14, 4, 20);         // track height
+            p.styleB = control(p.styleB, 2.7f, 1, 7);        // playhead width
+        } else if (p.style == 2) {
+            // Keep space between stations even at 32 beats per measure.
+            p.styleA = fminf(control(p.styleA, 9, 2, 11), 184.f / f.beats);
+            p.styleB = control(p.styleB, 5.4f, 1, 7);        // satellite radius
+        } else if (p.style == 3) {
+            p.styleA = control(p.styleA, 65, 10, 80);        // jump height
+            p.styleB = control(p.styleB, 9, 3, 14);          // ball radius
             // Each impact coincides with a beat. The final jump returns to pad one.
             double next = index + 1 == bar ? 0 : index + 1;
             f.moving.x = float(-100 + (index + .5 + (next-index)*phase)*200/bar);
-            f.moving.y = float(20 - 4*phase*(1-phase)*(next == 0 ? 88 : 65));
+            double height = next == 0 ? fmin(88., p.styleA * 88. / 65.) : p.styleA;
+            f.moving.y = float(29 - p.styleB - 4*phase*(1-phase)*height);
         } else if (p.style == 4) {
+            p.styleA = control(p.styleA, 41.4f, 12, 44);     // swing angle in degrees
+            p.styleB = control(p.styleB, 78, 30, 96);        // distance from pivot
             // An odd-length bar must not force the arm to reverse mid-swing.
             double cycle = total - 2*floor(total*.5);
-            f.moving = direction(-.115*cos((cycle+phase)*3.14159265359));
+            f.moving = direction(-p.styleA/360. * cos((cycle+phase)*3.14159265359));
+            f.start = direction(p.styleA/360.);
         }
         if (p.showClockText || p.showQuadText) {
             int unit = metered ? p.denominator : 4;
-            double value = p.showClockText ? index+1 : bars+p.barOffset+1;
+            double measure = bars + p.barOffset + 1;
             if (p.style == 2) {
-                number(f, value, 0, 0, -32, 43, 5.2f, 70, true);
-                if (p.showLabels) signature(f, f.beats, unit, 0, 22);
+                barNumber(f, measure, 0, -40, 13, 58);
+                number(f, index + 1, 0, 0, p.showLabels ? -21.f : -14.f, 35, 4.4f, 55, true);
+                if (p.showLabels) signature(f, f.beats, unit, 0, 21);
             } else {
-                float top = p.style == 1 ? -33.f : p.style == 3 ? 54.f : 78.f;
-                float spread = p.style == 4 ? 43.f : 78.f;
-                number(f, value, 0, 0, top-2, 21, 2.8f, 49, true);
+                // Four independent columns avoid overlapping long counts and 32/64.
+                float top = p.style == 1 ? -35.f : p.style == 3 ? 56.f : 78.f;
+                barNumber(f, measure, p.showLabels ? -64.f : -25.f, top+1, 15, 62);
+                number(f, index + 1, 0, p.showLabels ? -10.f : 28.f, top-2, 21, 2.8f, 32, true);
                 if (p.showLabels) {
-                    signature(f, f.beats, unit, -spread, top);
-                    number(f, p.bpmNow, 0, spread, top, 17, 2.1f, 37, true);
+                    signature(f, f.beats, unit, 30, top);
+                    number(f, p.bpmNow, 0, 75, top, 17, 2.1f, 37, true);
                 }
             }
         }
@@ -421,7 +467,7 @@ inline Frame prepare(const RenderParams &input) {
         double unit = 1;
         for (int j = 0; j < decimals; ++j)
             unit *= 10;
-        reading = fmin(floor(reading * unit), bar * unit - 1) / unit;
+        reading = fmin(floor(snapBeat(reading * unit)), bar * unit - 1) / unit;
         number(f, reading, decimals, p.showLabels ? (metered ? 17.f : 30.f) : 0.f,
                -37, 32, 4.2f, p.showLabels ? (metered ? 80.f : 93.f) : 115.f, !p.showLabels);
         if (p.showLabels) {
@@ -431,30 +477,26 @@ inline Frame prepare(const RenderParams &input) {
                 layout(f, "/", 44, -27, 19, 2.5f, 11);
                 number(f, bar, 0, 61, -27, 19, 2.5f, 19);
             }
-            layout(f, "beat", -8, 6, 13, 1.55f, 39);
-            layout(f, "bpm", 48, 6, 13, 1.55f, 39);
+            layout(f, "bar", -29, 4, 10, 1.35f, 26, true);
+            layout(f, "beat", 0, 4, 10, 1.35f, 26, true);
+            layout(f, "bpm", 29, 4, 10, 1.35f, 26, true);
         }
-        number(f, metered ? total : floor(count), 0, -8, 26, 20, 2.45f, 44);
-        number(f, p.bpmNow, 0, 48, 26, 20, 2.45f, 42);
+        number(f, bars + p.barOffset + 1, 0, -29, 22, 16, 2.1f, 26, true);
+        number(f, total + 1, 0, 0, 22, 16, 2.1f, 26, true);
+        number(f, p.bpmNow, 0, 29, 22, 16, 2.1f, 26, true);
     } else if (p.showQuadText) {
-        // Keep the current beat inside the hub. Other counters share two rows.
-        number(f, progress * 100, 0, 0, -68, 14, 2.1f, 39, true);
-        number(f, index + 1, 0, 0, -15, 30, 4, 36, true);
-        number(f, bars + (metered ? p.barOffset : 0) + 1, 0, -7, 54, 14, 2, 36);
-        layout(f, "/", 4, 54, 14, 2, 8);
-        number(f, total + 1, 0, 0, 54, 14, 2, 36);
-        // Centre the whole pair, including the slash, as the counts grow.
-        Run &last = f.runs[f.runCount - 1];
-        float width = last.right - last.left;
-        float offset = -(f.runs[f.runCount - 3].left + 7 + width) * .5f;
-        for (int i = f.runCount - 3; i < f.runCount; ++i) {
-            Run &run = f.runs[i];
-            float dx = offset + (i == f.runCount - 1 ? 7 + width : 0);
-            run.left += dx;
-            run.right += dx;
-            for (int j = 0; j < run.count; j++)
-                run.pen[j] += dx;
-        }
+        // Sound_Sync: measure, beat within measure, every beat, bar progress.
+        // Keep the two rows outside the dial even when its radius changes.
+        float row = p.showQuad ? p.quadRadius + 6 : 52;
+        float h = p.showQuad ? fminf(29, p.quadRadius * .58f) : 29;
+        number(f, fmin(99., floor(snapBeat(progress * 100))), 0, 0, -row-14, 14, 1.9f, 22);
+        number(f, index + 1, 0, 0, -h*.5f, h, h*.13f, h*1.2f, true);
+        barNumber(f, bars + p.barOffset + 1, -24, row, 13, 45);
+        number(f, total + 1, 0, 29, row, 13, 1.7f, 34, true);
+        layout(f, "S", 9, row+1, 11, 1.45f, 8);
+        layout(f, "%", 11, -row-13, 12, 1.4f, 9);
+        if (p.showLabels) signature(f, f.beats, metered ? p.denominator : 4, 38, -row-17);
+        r = fmaxf(r, row + 34);
     }
     if (f.runCount)
         r = fmaxf(r, 95);
@@ -584,9 +626,11 @@ CHRONO_HD RGBA shadePixel(const Frame &f, float bx, float by, RGBA src) {
         if (p.showQuad && d < p.quadRadius + px + 2 + p.quadHandWidth) {
             float radius = p.quadRadius;
             float a = side(f.dial, x, y), b = along(f.dial, x, y);
-            if (f.progress > f.quadrant * .25f) {
-                float edge = fminf(side(f.start, x, y), -a);
-                paint(g, p.qColors[f.quadrant],
+            if (f.phase > 0) {
+                // A one-beat bar can sweep beyond 180 degrees.
+                float u = side(f.start, x, y);
+                float edge = f.beats == 1 && f.phase > .5f ? fmaxf(u, -a) : fminf(u, -a);
+                paint(g, p.qColors[f.sectorColor],
                       p.quadWedgeOpacity * discCov(d, radius, px, px) * clampf(.5f + edge / px, 0, 1));
             }
             if (p.quadLineWidth > 0)
@@ -610,9 +654,17 @@ CHRONO_HD RGBA shadePixel(const Frame &f, float bx, float by, RGBA src) {
                       .97f * capsuleCov(b, a, 0, 0, radius - .5f, 0, .5f * p.quadHandWidth, px));
         }
         if (f.runCount && p.showQuadText && !p.showClockText && p.showQuad)
-            paint(g, p.baseColor, discCov(d, 22, px, px));
-        if (f.runCount && ax < 85 + px && ay < 80 + px)
+            paint(g, p.baseColor, discCov(d, fminf(24, p.quadRadius * .48f), px, px));
+        if (f.runCount && ax < 85 + px && ay < f.radius) {
+            // Keep the moving hands and outer ring behind the two readout rows.
+            if (p.showQuadText && !p.showClockText && p.showQuad &&
+                (p.showPulse || p.showHands || p.showTrail || p.showTicks)) {
+                float offset = p.quadRadius + 6;
+                float center = y < 0 ? -offset-8 : offset+6.5f;
+                paint(g, p.baseColor, .93f * pill(x, y-center, 60, 11, 6, px));
+            }
             paint(g, p.textColor, lettering(f, tx, y));
+        }
     }
     float op = clampf(p.opacity, 0, 1);
     return overPremul({g.r * op, g.g * op, g.b * op, g.a * op}, src);

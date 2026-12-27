@@ -6,29 +6,29 @@
 #include "clicktrack.jsxinc"
 #include "chronobeat_core.jsxinc"
 
-    var TITLE = "ChronoBeat · Beat Grid + MIDI";
-    var STYLES = ["Clock", "Sound Sync", "Hybrid", "Timeline", "Orbit", "Bounce", "Pendulum"];
-    var DENOMS = ["1/1", "1/2", "1/4", "1/8", "1/16", "1/32", "1/64"];
+    var TITLE = "ChronoBeat · 節拍格線與 MIDI";
+    var STYLES = ["時鐘", "mozuya", "混合", "時間軸", "軌道", "彈跳", "鐘擺"];
+    var DENOMS = ["1", "2", "4", "8", "16", "32", "64"];
     var DENOM_VALUES = [1, 2, 4, 8, 16, 32, 64];
     var GRID_UNITS = ["Beats", "Bars", "Subdivisions"];
-    var GRID_UNIT_LABELS = ["拍點 (Beats)", "小節 (Bars)", "細分 (Subdivisions)"];
+    var GRID_UNIT_LABELS = ["拍點", "小節", "細分"];
     var START_MODES = ["合成起點", "目前時間", "工作區起點", "自訂秒數"];
     var END_MODES = ["合成結尾", "工作區結尾", "固定小節數", "自訂秒數"];
     var PHRASE_STYLE_KEYS = ["seq", "bar", "seq_bar", "seq_meter", "range", "custom"];
     var PHRASE_STYLE_LABELS = [
         "遞進編號 (1, 2, 3, 4, 5)",
         "小節編號 (1, 5, 9, 13)",
-        "遞進 · 小節 (1 · Bar 1)",
+        "編號與小節 (1 · 1)",
         "遞進 · 拍號 (1 · 4/4)",
         "小節範圍 (1-4, 5-8)",
         "自訂模板 ({p}/{b}/{end}/{m})"
     ];
     var PHRASE_TARGET_KEYS = ["comp", "layer", "both", "none"];
     var PHRASE_TARGET_LABELS = ["合成時間軸", "格線圖層", "兩者皆加", "不加入"];
-    var CLICK_PRESET_LABELS = ["木魚 (Woodblock)", "電子嗶聲 (Beep)", "柔和節拍 (Soft)"];
+    var CLICK_PRESET_LABELS = ["木魚", "電子嗶聲", "柔和節拍"];
     var CLICK_RATE_VALUES = [22050, 44100];
     var KEY_MODE_KEYS = ["beatgrid", "aligned"];
-    var KEY_MODE_LABELS = ["Beatgrid (Anchor=小節 / Pos=拍點)", "全部對齊格線單位"];
+    var KEY_MODE_LABELS = ["錨點對齊小節", "錨點對齊格線"];
 
     var SETTINGS_SECTION = "ChronoBeatPanel";
     var midi = null, midiName = "", tapTimes = [], customClickPath = "";
@@ -209,9 +209,10 @@
         } catch (ignoreTip) {}
 
         var tapRow = rowOf(manualTab, 5);
-        var tapBtn = widthOf(tapRow.add("button", undefined, "Tap Tempo"), 84);
+        var tapBtn = widthOf(tapRow.add("button", undefined, "連點測速"), 84);
         var detectBtn = widthOf(tapRow.add("button", undefined, "從標記測速"), 88);
-        var tapHint = tapRow.add("statictext", undefined, "連點測速（Shift ±10）");
+        tapBtn.helpTip = detectBtn.helpTip = "以拍號分母為一拍，換算成四分音符 BPM。";
+        var tapHint = tapRow.add("statictext", undefined, "每拍點一下");
         tapHint.alignment = ["fill", "center"];
 
         var meterRow = rowOf(manualTab, 5);
@@ -220,11 +221,11 @@
         meterRow.add("statictext", undefined, "/");
         var denominator = widthOf(meterRow.add("dropdownlist", undefined, DENOMS), 56);
         denominator.selection = denomIndexOf(setting("denominator", "4"));
-        meterRow.add("statictext", undefined, "Swing%");
+        meterRow.add("statictext", undefined, "搖擺 %");
         var swing = widthOf(meterRow.add("edittext", undefined, setting("swing", "50")), 42);
 
         var metricsLabel = manualTab.add("statictext", undefined, " ", {multiline: true});
-        metricsLabel.characters = 46;
+        metricsLabel.characters = 36;
         try { metricsLabel.preferredSize.height = 30; } catch (ignoreH) {}
 
         // Tab 2: MIDI Import
@@ -240,7 +241,7 @@
         midiFileLabel.alignment = ["fill", "center"];
 
         var midiSummary = midiTab.add("statictext", undefined, "選擇標準 MIDI（格式 0／1）以讀取變速與變拍曲線。", {multiline: true});
-        midiSummary.characters = 46;
+        midiSummary.characters = 36;
         try { midiSummary.preferredSize.height = 38; } catch (ignoreMH) {}
 
         var noteToggleRow = rowOf(midiTab, 6);
@@ -252,17 +253,17 @@
         var filters = rowOf(midiTab, 4);
         filters.enabled = false;
         filters.add("statictext", undefined, "軌");
-        var trackMenu = widthOf(filters.add("dropdownlist", undefined, ["All"]), 54);
+        var trackMenu = widthOf(filters.add("dropdownlist", undefined, ["全部"]), 60);
         trackMenu.selection = 0;
         filters.add("statictext", undefined, "通道");
-        var channelMenu = widthOf(filters.add("dropdownlist", undefined, ["All"]), 54);
+        var channelMenu = widthOf(filters.add("dropdownlist", undefined, ["全部"]), 60);
         channelMenu.selection = 0;
         filters.add("statictext", undefined, "音高");
-        var pitchMenu = widthOf(filters.add("dropdownlist", undefined, ["All"]), 84);
+        var pitchMenu = widthOf(filters.add("dropdownlist", undefined, ["全部"]), 84);
         pitchMenu.selection = 0;
 
         // Tab 3: Phrase Markers (every N bars, 1 2 3 4 5...)
-        var markerTab = tabs.add("tab", undefined, "段落標記");
+        var markerTab = tabs.add("tab", undefined, "段落");
         markerTab.alignChildren = ["fill", "top"];
         markerTab.margins = 8;
         markerTab.spacing = 5;
@@ -312,10 +313,10 @@
         replaceCompMarkers.value = setting("replaceCompMarkers", "0") === "1";
 
         var phrasePreview = markerTab.add("statictext", undefined, "預覽：1  →  2  →  3  →  4  →  5");
-        phrasePreview.characters = 46;
+        phrasePreview.characters = 36;
 
         // Tab 4: Clicktrack WAV generator
-        var clickTab = tabs.add("tab", undefined, "節拍音軌");
+        var clickTab = tabs.add("tab", undefined, "音軌");
         clickTab.alignChildren = ["fill", "top"];
         clickTab.margins = 8;
         clickTab.spacing = 6;
@@ -345,7 +346,10 @@
         var clickPathLabel = clickPathRow.add("statictext", undefined, "自動（專案旁資料夾）");
         clickPathLabel.alignment = ["fill", "center"];
 
-        try { tabs.selection = manualTab; } catch (ignoreTabs) {}
+        // The time source is independent of the open settings tab.
+        var useMidi = w.add("checkbox", undefined, "使用 MIDI 速度與拍號");
+        useMidi.alignment = ["fill", "center"];
+        useMidi.enabled = useMidi.value = false;
 
         // ---- Shared Range, Grid & Outputs ----
         var rangePanel = w.add("panel", undefined, "範圍與輸出");
@@ -363,37 +367,45 @@
         endMenu.selection = savedIndex("endMode", 0, END_MODES.length);
         var endCustom = widthOf(rangeRow.add("edittext", undefined, setting("endCustom", "16")), 42);
 
-        var gridRow = rowOf(rangePanel, 5);
+        var gridTab = tabs.add("tab", undefined, "格線");
+        gridTab.alignChildren = ["fill", "top"];
+        gridTab.margins = 8;
+        gridTab.spacing = 6;
+        var gridRow = rowOf(gridTab, 5);
         gridRow.add("statictext", undefined, "格線");
-        var gridUnit = widthOf(gridRow.add("dropdownlist", undefined, GRID_UNIT_LABELS), 120);
+        var gridUnit = widthOf(gridRow.add("dropdownlist", undefined, GRID_UNIT_LABELS), 76);
         gridUnit.selection = savedIndex("unit", 0, GRID_UNITS.length);
         gridRow.add("statictext", undefined, "細分");
         var subdivisions = widthOf(gridRow.add("edittext", undefined, setting("subdivisions", "2")), 34);
         var snapFrames = gridRow.add("checkbox", undefined, "對齊影格");
         snapFrames.value = setting("snapFrames", "0") === "1";
 
-        var guideRow = rowOf(rangePanel, 8);
-        var makeGuide = guideRow.add("checkbox", undefined, "格線圖層");
+        var visualRow = rowOf(rangePanel, 6);
+        var guideRow = rowOf(gridTab, 8);
+        var makeGuide = visualRow.add("checkbox", undefined, "格線圖層");
         makeGuide.value = setting("makeGuide", "1") === "1";
         var makeMarkers = guideRow.add("checkbox", undefined, "格線標記");
         makeMarkers.value = setting("makeMarkers", "1") === "1";
         var makeKeys = guideRow.add("checkbox", undefined, "關鍵影格");
         makeKeys.value = setting("makeKeys", "1") === "1";
-        var extraSliders = guideRow.add("checkbox", undefined, "Bar／Beat 滑桿");
+        var extraSliders = guideRow.add("checkbox", undefined, "小節與拍數滑桿");
         extraSliders.value = setting("extraSliders", "0") === "1";
 
-        var keyRow = rowOf(rangePanel, 5);
+        var keyRow = rowOf(gridTab, 5);
         keyRow.add("statictext", undefined, "模式");
-        var keyMode = widthOf(keyRow.add("dropdownlist", undefined, KEY_MODE_LABELS), 205);
+        var keyMode = widthOf(keyRow.add("dropdownlist", undefined, KEY_MODE_LABELS), 138);
         keyMode.selection = savedIndex("keyModeIdx", 0, KEY_MODE_LABELS.length);
-        var holdDownbeats = keyRow.add("checkbox", undefined, "重拍 Hold");
+        var holdDownbeats = keyRow.add("checkbox", undefined, "重拍定格");
         holdDownbeats.value = setting("holdDownbeats", "1") === "1";
 
-        var visualRow = rowOf(rangePanel, 6);
-        var makeVisual = visualRow.add("checkbox", undefined, "ChronoBeat 視覺");
+        var makeVisual = visualRow.add("checkbox", undefined, "視覺");
         makeVisual.value = setting("makeVisual", "1") === "1";
         var styleMenu = widthOf(visualRow.add("dropdownlist", undefined, STYLES), 116);
         styleMenu.selection = savedIndex("style", 3, STYLES.length);
+
+        var markerHint = gridTab.add("statictext", undefined,
+            "標記格式：小節.拍.細分  （例 2.3.1）");
+        try { tabs.selection = manualTab; } catch (ignoreTabs) {}
 
         // ---- Action Row & Status ----
         var actions = rowOf(w, 6);
@@ -403,12 +415,13 @@
         var updateButton = widthOf(actions.add("button", undefined, "更新選取"), 76);
         var clearButton = widthOf(actions.add("button", undefined, "重設"), 56);
 
-        var status = w.add("statictext", undefined, " ");
-        status.characters = 52;
+        var status = w.add("statictext", undefined, " ", {multiline: true});
+        status.characters = 38;
+        status.preferredSize.height = 45;
 
         var controls = {
             compLabel: compLabel, refresh: refreshBtn, tabs: tabs, manualTab: manualTab,
-            midiTab: midiTab, markerTab: markerTab, clickTab: clickTab,
+            midiTab: midiTab, markerTab: markerTab, clickTab: clickTab, gridTab: gridTab, useMidi: useMidi,
             bpm: bpmInput, bpmMinus: bpmMinus, bpmPlus: bpmPlus, bpmHalf: bpmHalf, bpmDouble: bpmDouble,
             tap: tapBtn, detectBtn: detectBtn, tapHint: tapHint,
             numerator: numerator, denominator: denominator, swing: swing, metricsLabel: metricsLabel,
@@ -434,7 +447,7 @@
             status: status
         };
 
-        function setStatus(text) { status.text = text; }
+        function setStatus(text) { status.text = text; status.helpTip = text; }
 
         function currentBpmValue() {
             var n = Number(trim(bpmInput.text));
@@ -473,6 +486,10 @@
         }
 
         function refreshMetrics() {
+            if (useMidi.value && midi) {
+                metricsLabel.text = "正在使用 MIDI 的速度與拍號。取消勾選後可手動設定。";
+                return;
+            }
             var comp = activeComp();
             var fps = comp && comp.frameRate > 0 ? comp.frameRate : 30;
             var bpm = currentBpmValue();
@@ -490,12 +507,14 @@
         function refreshPhrasePreview() {
             try {
                 var opts = readPhraseOptions();
+                var bpm = currentBpmValue();
                 var meterText = currentNumeratorValue() + "/" + currentDenominatorValue();
-                if (tabs.selection === midiTab && midi && midi.segments.length) {
+                if (useMidi.value && midi && midi.segments.length) {
                     var s0 = midi.segments[0];
+                    bpm = s0.bpm;
                     meterText = s0.numerator + "/" + s0.denominator;
                 }
-                var preview = ChronoBeatCore.previewPhraseLabels(opts, meterText, currentBpmValue(), 5);
+                var preview = ChronoBeatCore.previewPhraseLabels(opts, meterText, bpm, 5);
                 phrasePreview.text = "預覽：" + preview;
             } catch (e) {
                 phrasePreview.text = "預覽錯誤：" + e.message;
@@ -517,9 +536,13 @@
             subdivisions.enabled = unitIdx === 2 || createClick.value && clickSubTicks.value;
             makeMarkers.enabled = makeKeys.enabled = makeGuide.value;
             keyMode.enabled = holdDownbeats.enabled = extraSliders.enabled = makeGuide.value && makeKeys.value;
-            noteMarkers.enabled = makeGuide.value && !!midi;
-            minVelocity.enabled = !!midi && noteMarkers.value && makeGuide.value;
-            filters.enabled = !!midi && noteMarkers.value && makeGuide.value;
+            useMidi.visible = useMidi.enabled = !!midi;
+            useMidi.text = useMidi.value ? "使用 MIDI · " + midiName : "使用 MIDI 速度與拍號";
+            bpmRow.enabled = tapRow.enabled = meterRow.enabled = !useMidi.value;
+            noteMarkers.enabled = makeGuide.value && useMidi.value;
+            minVelocity.enabled = filters.enabled = noteMarkers.value && noteMarkers.enabled;
+            markerHint.text = ["標記：小節.拍  （例 2.3）", "標記：小節  （例 2）",
+                               "標記：小節.拍.細分  （例 2.3.1）"][unitIdx];
             clearMidiBtn.enabled = !!midi;
             styleMenu.enabled = makeVisual.value;
 
@@ -528,6 +551,7 @@
             phraseStartBar.enabled = phraseStartIndex.enabled = phraseExtend.enabled = pOn;
             phraseStyle.enabled = phrasePrefix.enabled = phraseTarget.enabled = phraseColor.enabled = pOn;
             var isCustomStyle = phraseStyle.selection && phraseStyle.selection.index === 5;
+            phraseTemplate.visible = !!isCustomStyle;
             phraseTemplate.enabled = pOn && isCustomStyle;
             phraseTextLabel.text = isCustomStyle ? "前綴／模板" : "前綴";
             var pTargetIdx = phraseTarget.selection ? phraseTarget.selection.index : 0;
@@ -537,8 +561,8 @@
             clickPreset.enabled = clickVolume.enabled = clickPhraseAccent.enabled = clickSubTicks.enabled = cOn;
             clickRate.enabled = chooseClickPathBtn.enabled = autoClickPathBtn.enabled = cOn;
 
-            startCustom.enabled = startMenu.selection && startMenu.selection.index === 3;
-            endCustom.enabled = endMenu.selection && (endMenu.selection.index === 2 || endMenu.selection.index === 3);
+            startCustom.visible = startCustom.enabled = startMenu.selection && startMenu.selection.index === 3;
+            endCustom.visible = endCustom.enabled = endMenu.selection && (endMenu.selection.index === 2 || endMenu.selection.index === 3);
 
             refreshMetrics();
             refreshPhrasePreview();
@@ -546,14 +570,14 @@
 
         function fillFilterMenu(menu, values, withNoteName) {
             while (menu.items && menu.items.length) menu.remove(menu.items[0]);
-            menu.add("item", undefined, "All");
+            menu.add("item", "全部");
             for (var i = 0; i < values.length; i++) {
                 var text = String(values[i]);
                 if (withNoteName) {
                     var nn = ChronoMidi.noteName(values[i]);
                     if (nn) text += " · " + nn;
                 }
-                menu.add("item", undefined, text);
+                menu.add("item", text);
             }
             if (menu.items.length) menu.selection = 0;
         }
@@ -576,11 +600,12 @@
             if (!file) return;
             var parsed = readMidi(file);
             midi = parsed;
+            useMidi.value = true;
             midiName = file.displayName;
             midiFileLabel.text = midiName;
             var info = ChronoMidi.summarize(midi);
             var bpmRange = info.minBpm === info.maxBpm
-                ? info.startBpm.toFixed(2) + " BPM"
+                ? info.startBpm.toFixed(1) + " BPM"
                 : info.minBpm.toFixed(1) + "–" + info.maxBpm.toFixed(1) + " BPM（變速 " + info.tempoChanges + " 次）";
             midiSummary.text = info.duration.toFixed(2) + " 秒 · " + info.bars + " 小節 · " + bpmRange +
                 "\r拍號：" + info.meters.slice(0, 6).join("、") + (info.meters.length > 6 ? "…" : "") +
@@ -592,6 +617,7 @@
 
         function clearMidi() {
             midi = null;
+            useMidi.value = false;
             midiName = "";
             midiFileLabel.text = "尚未載入";
             midiSummary.text = "選擇標準 MIDI（格式 0／1）以讀取變速與變拍曲線。";
@@ -619,30 +645,34 @@
             else if (eIdx === 1) end = comp.workAreaStart + comp.workAreaDuration;
             else if (eIdx === 2) {
                 var barCount = Number(trim(endCustom.text));
-                if (!isFinite(barCount) || barCount <= 0) throw new Error("固定小節數必須大於 0。");
-                var bpm = tabs.selection === midiTab && midi ? midi.segments[0].bpm : currentBpmValue();
-                var num = tabs.selection === midiTab && midi ? midi.segments[0].numerator : currentNumeratorValue();
-                var den = tabs.selection === midiTab && midi ? midi.segments[0].denominator : currentDenominatorValue();
-                end = start + barCount * num * ChronoBeatCore.beatDurationSeconds(bpm, den);
+                if (!isFinite(barCount) || barCount < 1 || barCount !== Math.floor(barCount)) {
+                    throw new Error("固定小節數必須是正整數。");
+                }
+                if (useMidi.value && midi) end = start + ChronoBeatCore.midiBarEnd(midi, barCount);
+                else end = start + barCount * currentNumeratorValue() *
+                    ChronoBeatCore.beatDurationSeconds(currentBpmValue(), currentDenominatorValue());
             } else {
                 end = Number(trim(endCustom.text));
                 if (!isFinite(end) || trim(endCustom.text) === "") throw new Error("自訂結束秒數必須是有效數字。");
             }
             ChronoBeatCore.validateRange(start, end);
+            if (end > comp.duration + 1e-7) throw new Error("結束時間超出合成長度，請縮短範圍。");
             return {start: start, end: end};
         }
 
         function buildPlanAndOptions(comp) {
             var bounds = resolveRange(comp);
             var unit = GRID_UNITS[gridUnit.selection ? gridUnit.selection.index : 0];
-            var subs = Number(trim(subdivisions.text));
+            var subs = unit === "Subdivisions" || (createClick.value && clickSubTicks.value) ? Number(trim(subdivisions.text)) : 1;
             var phraseOpts = readPhraseOptions();
+            if (!phraseOpts.enabled) phraseOpts = {enabled: false, interval: 4, startBar: 1};
             var fps = comp.frameRate && comp.frameRate > 0 ? comp.frameRate : 0;
             var plan;
 
-            if (tabs.selection === midiTab) {
+            if (tabs.selection === midiTab && !midi) throw new Error("請先載入 MIDI 或切換至節拍分頁。");
+            if (useMidi.value) {
                 if (!midi) throw new Error("請先按「載入 MIDI…」選擇檔案。");
-                var vel = Number(trim(minVelocity.text));
+                var vel = noteMarkers.value && makeGuide.value ? Number(trim(minVelocity.text)) : 0;
                 if (!isFinite(vel) || vel < 0 || vel > 127) throw new Error("最低力度必須介於 0 到 127。");
                 plan = ChronoBeatCore.midiPlan(
                     midi,
@@ -801,11 +831,12 @@
 
         tapBtn.onClick = function () {
             var now = new Date().getTime() / 1000;
-            if (tapTimes.length && now - tapTimes[tapTimes.length - 1] > 2.5) tapTimes = [];
+            if (tapTimes.length && now <= tapTimes[tapTimes.length - 1]) return;
+            if (tapTimes.length && now - tapTimes[tapTimes.length - 1] > Math.max(2.5, 10 / currentDenominatorValue())) tapTimes = [];
             tapTimes.push(now);
             if (tapTimes.length > 6) tapTimes.shift();
             if (tapTimes.length >= 2) {
-                var bpmValue = 60 * (tapTimes.length - 1) / (tapTimes[tapTimes.length - 1] - tapTimes[0]);
+                var bpmValue = 240 * (tapTimes.length - 1) / currentDenominatorValue() / (tapTimes[tapTimes.length - 1] - tapTimes[0]);
                 setBpmField(bpmInput, bpmValue);
                 tapHint.text = "平均 " + bpmValue.toFixed(1) + " BPM (" + tapTimes.length + " 拍)";
                 refreshControls();
@@ -819,9 +850,9 @@
                 var comp = activeComp();
                 if (!comp) throw new Error("請先開啟合成。");
                 var found = collectMarkerTimesFromComp(comp);
-                var result = ChronoBeatCore.detectBpmFromMarkers(found.times);
+                var result = ChronoBeatCore.detectBpmFromMarkers(found.times, currentDenominatorValue());
                 setBpmField(bpmInput, result.bpm);
-                tapHint.text = "測得 " + result.bpm.toFixed(2) + " BPM (誤差 " + result.spreadPct + "%)";
+                tapHint.text = "測得 " + result.bpm.toFixed(1) + " BPM (誤差 " + result.spreadPct + "%)";
                 refreshControls();
                 setStatus("已從「" + found.sourceName + "」的 " + result.markers + " 個標記推算：" + result.bpm + " BPM。");
             } catch (e) {
@@ -866,6 +897,8 @@
         hookChange(phraseTarget); hookChange(phraseColor);
         hookChange(gridUnit); hookChange(startMenu); hookChange(endMenu); hookChange(tabs);
 
+        denominator.onChange = function () { tapTimes = []; refreshControls(); };
+        useMidi.onClick = refreshControls;
         phraseEnabled.onClick = refreshControls;
         phraseExtend.onClick = refreshControls;
         createClick.onClick = refreshControls;
@@ -899,8 +932,9 @@
             makeGuide.value = true; makeMarkers.value = true; makeKeys.value = true;
             extraSliders.value = false; keyMode.selection = 0; holdDownbeats.value = true;
             makeVisual.value = true; styleMenu.selection = 3;
-            tapTimes = []; tapHint.text = "連點測速（Shift ±10）";
+            tapTimes = []; tapHint.text = "每拍點一下";
             clearMidi();
+            tabs.selection = manualTab;
             refreshComp();
             refreshControls();
             setStatus("已重設所有選項。");
