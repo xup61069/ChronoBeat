@@ -1,7 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Standard MIDI File format 0/1. Input is the string read with File.encoding = "BINARY".
-// ES3 only so the same parser runs in ExtendScript and in the standalone tests.
+// Standard MIDI File format 0/1 parser and metadata summary helpers.
+// Input is the string read with File.encoding = "BINARY".
+// ES3 only so the exact same code runs in ExtendScript and standalone Node tests.
 var ChronoMidi = (function () {
+    var NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+
+    function noteName(pitch) {
+        var n = Math.floor(Number(pitch));
+        if (!isFinite(n) || n < 0 || n > 127) return "";
+        return NOTE_NAMES[n % 12] + (Math.floor(n / 12) - 1);
+    }
+
     function parse(data) {
         var pos = 0, limit = typeof data === "string" ? data.length : 0;
         var changes = [{tick: 0, order: 0}], notes = [], lastTick = 0;
@@ -45,7 +54,6 @@ var ChronoMidi = (function () {
             need(size);
             return {tag: tag, end: pos + size};
         }
-
         function addChange(value) {
             // The first entry is the synthetic default at tick zero.
             if (changes.length > 100000) fail("速度及拍號事件超過 100000 筆，請先簡化速度曲線。");
@@ -103,7 +111,9 @@ var ChronoMidi = (function () {
                                         velocity: b, track: number});
                         }
                     }
-                } else fail("音軌包含不支援的系統事件。");
+                } else {
+                    fail("音軌包含不支援的系統事件。");
+                }
             }
             fail("缺少音軌結尾事件。");
         }
@@ -182,5 +192,49 @@ var ChronoMidi = (function () {
         return {format: format, ppq: ppq, duration: segments[segments.length - 1].seconds,
                 segments: segments, notes: notes};
     }
-    return {parse: parse};
+
+    function uniqueSorted(notes, field) {
+        var out = [], seen = {}, i, val;
+        for (i = 0; i < notes.length; i++) {
+            val = notes[i][field];
+            if (!seen[val]) { seen[val] = true; out.push(val); }
+        }
+        out.sort(function (a, b) { return a - b; });
+        return out;
+    }
+
+    function summarize(midi) {
+        var segs = midi.segments || [];
+        var first = segs[0] || {bpm: 120, numerator: 4, denominator: 4, bar: 0, beat: 0};
+        var last = segs[segs.length - 1] || first;
+        var minBpm = first.bpm, maxBpm = first.bpm, tempoChanges = 0;
+        var meters = [], seen = {}, i, s, label;
+        for (i = 0; i < segs.length; i++) {
+            s = segs[i];
+            if (s.bpm < minBpm) minBpm = s.bpm;
+            if (s.bpm > maxBpm) maxBpm = s.bpm;
+            if (i && s.bpm !== segs[i - 1].bpm) tempoChanges++;
+            label = s.numerator + "/" + s.denominator;
+            if (!seen[label]) { seen[label] = true; meters.push(label); }
+        }
+        var bars = last.bar + (last.beat > 1e-6 ? 1 : 0);
+        if (bars < 1 && midi.duration > 0) bars = 1;
+        return {
+            format: midi.format,
+            ppq: midi.ppq,
+            duration: midi.duration,
+            startBpm: first.bpm,
+            minBpm: minBpm,
+            maxBpm: maxBpm,
+            tempoChanges: tempoChanges,
+            meters: meters,
+            bars: bars,
+            noteCount: midi.notes.length,
+            tracks: uniqueSorted(midi.notes, "track"),
+            channels: uniqueSorted(midi.notes, "channel"),
+            pitches: uniqueSorted(midi.notes, "note")
+        };
+    }
+
+    return {parse: parse, noteName: noteName, summarize: summarize};
 }());

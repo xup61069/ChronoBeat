@@ -1,0 +1,269 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Pure-JS 16-bit PCM mono WAV clicktrack / metronome synthesizer.
+// Zero external binaries; ES3 only so it runs in ExtendScript and standalone Node tests.
+var ChronoBeatClick = (function () {
+    var PRESETS = ["woodblock", "beep", "soft"];
+    var MAX_DURATION = 900; // 15 minutes safety cap (~39 MB at 22050 Hz mono 16-bit)
+    var DEFAULT_SAMPLE_RATE = 22050;
+    var TWO_PI = Math.PI * 2;
+    var SILENCE_CACHE = {};
+
+    function fail(message) { throw new Error(message); }
+
+    function u16(n) {
+        var v = n & 0xffff;
+        return String.fromCharCode(v & 255, (v >> 8) & 255);
+    }
+
+    function u32(n) {
+        var v = Math.floor(n);
+        if (v < 0) v = 0;
+        return String.fromCharCode(v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255);
+    }
+
+    function s16(sample) {
+        var s = Math.round(sample);
+        if (s > 32767) s = 32767;
+        else if (s < -32768) s = -32768;
+        if (s < 0) s += 65536;
+        return String.fromCharCode(s & 255, (s >> 8) & 255);
+    }
+
+    function silenceBlock(power) {
+        var key = String(power);
+        if (!SILENCE_CACHE[key]) {
+            if (power === 0) {
+                SILENCE_CACHE[key] = String.fromCharCode(0, 0);
+            } else {
+                var half = silenceBlock(power - 1);
+                SILENCE_CACHE[key] = half + half;
+            }
+        }
+        return SILENCE_CACHE[key];
+    }
+
+    function pushSilence(out, samples) {
+        var rem = Math.floor(samples);
+        var power = 0;
+        while (rem > 0) {
+            if (rem & 1) out.push(silenceBlock(power));
+            rem = Math.floor(rem / 2);
+            power++;
+            if (power > 18) {
+                var chunk = silenceBlock(18);
+                var count = rem;
+                while (count-- > 0) out.push(chunk);
+                break;
+            }
+        }
+    }
+
+    function makeTone(sampleRate, preset, role, volume) {
+        var dur, f1, f2, mix2, decay, amp, env, t, val, i, count;
+        var attack = Math.max(1, Math.round(sampleRate * 0.001));
+        var vol = Math.max(0, Math.min(1, volume)) * 0.85;
+        if (role === "phrase") {
+            amp = vol * 1.0;
+            if (preset === "beep") { f1 = 1320; f2 = 1980; mix2 = 0.25; dur = 0.060; decay = 55; }
+            else if (preset === "soft") { f1 = 880; f2 = 1320; mix2 = 0.15; dur = 0.055; decay = 65; }
+            else { f1 = 1760; f2 = 2637; mix2 = 0.35; dur = 0.045; decay = 85; }
+        } else if (role === "bar") {
+            amp = vol * 0.9;
+            if (preset === "beep") { f1 = 990; f2 = 1485; mix2 = 0.15; dur = 0.050; decay = 65; }
+            else if (preset === "soft") { f1 = 660; f2 = 990; mix2 = 0.10; dur = 0.048; decay = 70; }
+            else { f1 = 1200; f2 = 1800; mix2 = 0.30; dur = 0.036; decay = 105; }
+        } else if (role === "sub") {
+            amp = vol * 0.36;
+            if (preset === "beep") { f1 = 520; f2 = 0; mix2 = 0; dur = 0.024; decay = 130; }
+            else if (preset === "soft") { f1 = 550; f2 = 0; mix2 = 0; dur = 0.024; decay = 135; }
+            else { f1 = 1520; f2 = 2280; mix2 = 0.20; dur = 0.018; decay = 175; }
+        } else {
+            amp = vol * 0.65;
+            if (preset === "beep") { f1 = 660; f2 = 0; mix2 = 0; dur = 0.040; decay = 80; }
+            else if (preset === "soft") { f1 = 440; f2 = 0; mix2 = 0; dur = 0.038; decay = 85; }
+            else { f1 = 840; f2 = 1260; mix2 = 0.25; dur = 0.030; decay = 120; }
+        }
+        count = Math.max(4, Math.round(sampleRate * dur));
+        var parts = [];
+        for (i = 0; i < count; i++) {
+            t = i / sampleRate;
+            env = (i < attack ? i / attack : 1) * Math.exp(-decay * t);
+            if (preset === "woodblock" && i < Math.round(sampleRate * 0.004)) {
+                // Crisp transient click harmonic for woodblock clarity.
+                val = Math.sin(TWO_PI * f1 * t) * (1 - mix2) + Math.sin(TWO_PI * f2 * t) * mix2;
+                val += 0.28 * Math.sin(TWO_PI * f1 * 2.76 * t) * Math.exp(-600 * t);
+            } else {
+                val = Math.sin(TWO_PI * f1 * t) * (1 - mix2) + (mix2 ? Math.sin(TWO_PI * f2 * t) * mix2 : 0);
+            }
+            parts.push(s16(val * env * amp * 32767));
+        }
+        return {data: parts.join(""), samples: count};
+    }
+
+    function isPhraseBar(barZeroBased, phraseOpts) {
+        if (!phraseOpts || !phraseOpts.accent) return false;
+        var interval = Math.floor(Number(phraseOpts.interval));
+        var startBar = Math.floor(Number(phraseOpts.startBar));
+        if (!isFinite(interval) || interval < 1) interval = 4;
+        if (!isFinite(startBar) || startBar < 1) startBar = 1;
+        var barOneBased = barZeroBased + 1;
+        return barOneBased >= startBar && ((barOneBased - startBar) % interval === 0);
+    }
+
+    function warpInverse(phase, swing) {
+        var amount = swing / 100;
+        return phase <= 0.5 ? phase * 2 * amount : amount + (phase - 0.5) * 2 * (1 - amount);
+    }
+
+    function buildEvents(plan, options) {
+        var opts = options || {};
+        var includeSubs = !!opts.subTicks;
+        var subs = includeSubs ? Math.floor(Number(opts.subdivisions || (plan.settings ? plan.settings.subdivisions : plan.subdivisions) || 1)) : 1;
+        if (!isFinite(subs) || subs < 1) subs = 1;
+        if (subs > 12) subs = 12;
+        var phraseOpts = {
+            accent: opts.phraseAccent !== false,
+            interval: opts.phraseInterval || 4,
+            startBar: opts.phraseStartBar || 1
+        };
+        var events = [], maxClicks = 50000, eps = 1e-7;
+        var start = plan.start, end = plan.end;
+
+        if (plan.kind === "manual") {
+            var s = plan.settings;
+            var beatDur = 60 / s.bpm * 4 / s.denominator;
+            var rate = includeSubs ? subs : 1;
+            var k, beatIdx, sub, phase, t, bar, inBar, role;
+            for (k = 0; k < maxClicks; k++) {
+                beatIdx = Math.floor(k / rate);
+                sub = k - beatIdx * rate;
+                phase = rate > 1 ? warpInverse(sub / rate, s.swing) : 0;
+                t = start + (beatIdx + phase) * beatDur;
+                if (t >= end - eps) break;
+                bar = Math.floor(beatIdx / s.numerator);
+                inBar = beatIdx - bar * s.numerator;
+                if (sub > 0) role = "sub";
+                else if (inBar === 0) role = isPhraseBar(bar, phraseOpts) ? "phrase" : "bar";
+                else role = "beat";
+                events.push({time: t, role: role, bar: bar, beat: inBar, subdivision: sub});
+            }
+            if (k === maxClicks) fail("節拍音軌事件超過 50000 個，請縮短範圍或關閉細分滴答。");
+        } else if (plan.kind === "midi" && plan.midi && plan.midi.segments) {
+            var segs = plan.midi.segments, i, seg, segStart, boundary, rateM, origin, first, tick, total, secTotal, sec, local, barAdd, inBarM, subM, roleM;
+            for (i = 0; i < segs.length; i++) {
+                seg = segs[i];
+                segStart = start + seg.seconds;
+                if (segStart >= end - eps) break;
+                boundary = i + 1 < segs.length ? start + segs[i + 1].seconds : end;
+                if (boundary > end) boundary = end;
+                if (boundary <= segStart) continue;
+                rateM = includeSubs ? subs : 1;
+                origin = seg.total - seg.beat;
+                first = Math.ceil((seg.total - origin - eps) * rateM);
+                secTotal = seg.total + (boundary - segStart) * seg.bpm * seg.denominator / 240;
+                for (k = first; events.length < maxClicks; k++) {
+                    tick = origin * rateM + k;
+                    total = tick / rateM;
+                    if (total >= secTotal - eps) break;
+                    sec = segStart + (total - seg.total) / (seg.bpm * seg.denominator / 240);
+                    if (sec < start - eps || sec < segStart - eps || sec >= boundary - eps) continue;
+                    if (sec >= end - eps) break;
+                    if (events.length && Math.abs(events[events.length - 1].time - sec) < eps) continue;
+                    local = total - origin;
+                    barAdd = Math.floor((local + 1e-8) / seg.numerator);
+                    inBarM = Math.floor(local - barAdd * seg.numerator + 1e-8);
+                    subM = Math.round((local - barAdd * seg.numerator - inBarM) * rateM);
+                    if (subM === rateM) { subM = 0; inBarM++; }
+                    if (inBarM >= seg.numerator) { inBarM = 0; barAdd++; }
+                    if (subM > 0) roleM = "sub";
+                    else if (inBarM === 0) roleM = isPhraseBar(seg.bar + barAdd, phraseOpts) ? "phrase" : "bar";
+                    else roleM = "beat";
+                    events.push({time: sec, role: roleM, bar: seg.bar + barAdd, beat: inBarM, subdivision: subM});
+                }
+                if (events.length === maxClicks) fail("節拍音軌事件超過 50000 個，請縮短範圍或關閉細分滴答。");
+            }
+        } else {
+            fail("沒有可用於產生節拍音軌的時間資料。");
+        }
+        return events;
+    }
+
+    function synthesizeWav(events, start, end, options) {
+        var opts = options || {};
+        var duration = end - start;
+        if (!isFinite(duration) || duration <= 0) fail("節拍音軌長度必須大於零。");
+        if (duration > MAX_DURATION) fail("節拍音軌上限為 15 分鐘，請縮短範圍。");
+        var sampleRate = Math.floor(Number(opts.sampleRate || DEFAULT_SAMPLE_RATE));
+        if (sampleRate !== 22050 && sampleRate !== 44100 && sampleRate !== 11025 && sampleRate !== 48000) {
+            sampleRate = DEFAULT_SAMPLE_RATE;
+        }
+        var preset = String(opts.preset || "woodblock");
+        if (preset !== "woodblock" && preset !== "beep" && preset !== "soft") preset = "woodblock";
+        var volume = opts.volume === undefined ? 0.7 : Number(opts.volume);
+        if (!isFinite(volume)) volume = 0.7;
+        if (volume > 1) volume = volume / 100;
+        if (volume < 0) volume = 0;
+        if (volume > 1) volume = 1;
+
+        var totalSamples = Math.max(1, Math.round(duration * sampleRate));
+        var tones = {
+            phrase: makeTone(sampleRate, preset, "phrase", volume),
+            bar: makeTone(sampleRate, preset, "bar", volume),
+            beat: makeTone(sampleRate, preset, "beat", volume),
+            sub: makeTone(sampleRate, preset, "sub", volume)
+        };
+
+        var ordered = events.slice(0);
+        ordered.sort(function (a, b) { return a.time - b.time; });
+
+        var chunks = [];
+        var cursor = 0;
+        var written = 0;
+        var i, target, nextTarget, tone, avail, j;
+        for (i = 0; i < ordered.length; i++) {
+            target = Math.round((ordered[i].time - start) * sampleRate);
+            if (target < 0 || target >= totalSamples) continue;
+            if (target < cursor) continue;
+            if (target > cursor) pushSilence(chunks, target - cursor);
+            tone = tones[ordered[i].role] || tones.beat;
+            nextTarget = totalSamples;
+            for (j = i + 1; j < ordered.length; j++) {
+                var nt = Math.round((ordered[j].time - start) * sampleRate);
+                if (nt > target) { nextTarget = Math.min(totalSamples, nt); break; }
+            }
+            avail = Math.min(tone.samples, nextTarget - target, totalSamples - target);
+            if (avail > 0) {
+                chunks.push(avail === tone.samples ? tone.data : tone.data.substring(0, avail * 2));
+                cursor = target + avail;
+                written++;
+            } else {
+                cursor = target;
+            }
+        }
+        if (cursor < totalSamples) pushSilence(chunks, totalSamples - cursor);
+
+        var dataBytes = totalSamples * 2;
+        var header = "RIFF" + u32(36 + dataBytes) + "WAVE" +
+            "fmt " + u32(16) + u16(1) + u16(1) +
+            u32(sampleRate) + u32(sampleRate * 2) + u16(2) + u16(16) +
+            "data" + u32(dataBytes);
+        var wav = header + chunks.join("");
+        return {
+            wav: wav,
+            sampleRate: sampleRate,
+            totalSamples: totalSamples,
+            dataBytes: dataBytes,
+            duration: totalSamples / sampleRate,
+            clicks: written,
+            preset: preset
+        };
+    }
+
+    return {
+        PRESETS: PRESETS,
+        MAX_DURATION: MAX_DURATION,
+        DEFAULT_SAMPLE_RATE: DEFAULT_SAMPLE_RATE,
+        buildEvents: buildEvents,
+        synthesizeWav: synthesizeWav
+    };
+}());

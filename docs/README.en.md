@@ -1,4 +1,4 @@
-# ChronoBeat 2.2
+# ChronoBeat 2.3
 
 [繁體中文與參數表](../README.md) · Windows x64
 
@@ -20,7 +20,13 @@ Set BPM, adjust Beat Offset in beats, then enable Animated BPM for tempo ramps. 
 
 **Meter** — Set Beats per Measure to 1–32 and Beat Unit to a denominator from 1 to 64 in powers of two. BPM counts quarter notes. A 6/8 bar at 120 BPM takes 1.5 seconds, with six eighth-note pulses. Use Hold keys starting at time zero for manual meter changes. A new meter starts a new bar. Legacy preserves Beat Level behavior.
 
-**Beat Grid and MIDI** — The integrated panel has a manual tab and a MIDI tab sharing the range and Apply button. Manual timing accepts BPM, tap tempo, a 1–32 numerator, a beat denominator, swing 50–75%, and subdivision up to 12. Align the range to composition start, the playhead, or the work area. The guide layer can contain labeled markers and linear Position, Anchor Point and Beat Position keyframes across the whole range. The MIDI tab loads a format 0/1 PPQ file and reads tempo and meter changes until the composition ends. Both tabs can add the selected ChronoBeat visual style in the same undo group. The guide, audio markers and visual share the same timing map; failures remove layers created by that attempt.
+**Beat Grid and MIDI (2.3 Rewrite)** — Rebuilt as a 4-tab dockable ScriptUI panel inspired by the Beatgrid workflow:
+- **Tempo**: BPM input with `−`/`+` (Shift ±10, Alt ±0.1), `÷2`/`×2`, 6-tap rolling **Tap Tempo**, **Detect BPM from Markers** (median outlier rejection), 1–32 / 1–64 meters, 50–75% swing, and live beat/bar/phrase timing in seconds and frames.
+- **MIDI**: SMF 0/1 import with bar count, BPM range, tempo changes, meter summary, and chord-merged Note On markers filtered by track, channel, pitch (with note names like `36 · C2`), and minimum velocity.
+- **Phrase Markers**: Every *N* bars (default 4, quick buttons `2/4/8/16`), defaulting to sequential **`1 → 2 → 3 → 4 → 5`**. Supports bar numbering (`1, 5, 9, 13`), combined labels, bar ranges (`1-4, 5-8`), custom templates (`{p}/{b}/{end}/{m}/{bpm}/{total}`), prefix, start-bar offset, start index, extended duration, label colors (including alternating cyan/purple), and targeting Comp Markers, Guide Layer markers, or both.
+- **Clicktrack WAV**: Pure ExtendScript 16-bit PCM mono WAV generator (woodblock / beep / soft, 22.05k / 44.1k, volume, phrase accent, optional subdivisions, auto or custom save path) supporting fixed BPM, swing, and mixed-meter MIDI tempo maps.
+- **Range, Snap Keys & Visuals**: Custom start/end seconds, fixed bar count end mode, optional frame snapping, Beatgrid keyframe layout (`Anchor Point` on bars, `Position` on beats/subdivisions, optional downbeat Hold keys, linear `Beat Position` slider, optional `Bar Index`/`Beat in Bar` sliders), all 7 ChronoBeat visual styles, and **Update Selected** in-place updates inside one undo group with rollback on error.
+- **2.3 Fix**: Replaced chained ternary expressions in `manualEvents`/`midiEvents` with explicit `if / else if` (working around Adobe ExtendScript's left-associative ternary parsing quirk), moved `encoding = "BINARY"` before `File.open()`, and verified written WAV byte length.
 
 Try [Mixed-Meter.mid](../demo/Mixed-Meter.mid) in an eight-second composition. It changes from 3/4 to 6/8, 7/8 and 5/4 at 0, 1.5, 3 and 4.4 seconds. Use MIDI Map reads the linear total-beat curve and held meter anchors. To drive timing manually, turn it off. MIDI import does not synthesize audio. Limits are 16 MiB, 500,000 note starts, 100,000 meter/tempo events and 5,000 markers. Format 2 and SMPTE timing are unsupported.
 

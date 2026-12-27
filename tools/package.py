@@ -15,7 +15,7 @@ args = parser.parse_args()
 
 jsx = out / "ChronoBeat.jsx"
 body = (root / "scripts" / jsx.name).read_text(encoding="utf-8-sig")
-for name in ("midi.jsxinc", "chronobeat_core.jsxinc"):
+for name in ("midi.jsxinc", "clicktrack.jsxinc", "chronobeat_core.jsxinc"):
     include = f'#include "{name}"'
     if body.count(include) != 1:
         raise ValueError(f"Missing include: {name}")
@@ -31,7 +31,7 @@ git_files = subprocess.check_output(
 ).decode("utf-8")
 files = [root / f for f in git_files.split("\0") if f and (root / f).exists()]
 files += [jsx, out / "ChronoBeat.aex", out / "chronobeat_v2.cpp"]
-archive = out / "ChronoBeat-2.2.0-win64.zip"
+archive = out / "ChronoBeat-2.3.0-win64.zip"
 with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
     for file in files:
         z.write(file, file.relative_to(root))
