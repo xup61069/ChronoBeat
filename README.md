@@ -1,8 +1,10 @@
 # ChronoBeat 2.4
 
-[一鍵安裝 Windows x64](https://github.com/xup61069/ChronoBeat/releases/download/v2.4.1/ChronoBeat-2.4.1-Setup.exe) · [所有下載](https://github.com/xup61069/ChronoBeat/releases/latest) · [English](docs/README.en.md)
+[一鍵安裝 Windows x64](https://github.com/xup61069/ChronoBeat/releases/download/v2.4.2/ChronoBeat-2.4.2-Setup.exe) · [所有下載](https://github.com/xup61069/ChronoBeat/releases/latest) · [English](docs/README.en.md)
 
 在 After Effects 用 BPM 或 MIDI 對齊節拍，從同一份時間表產生動畫、格線標記、關鍵影格與節拍音軌。
+
+[日本語](docs/README.ja.md)
 
 ## 安裝
 
@@ -12,7 +14,7 @@
 
 手動安裝可下載 win64.zip，將 `dist/ChronoBeat.aex` 放入 AE 的 `Support Files/Plug-ins/ChronoBeat`，將 `dist/ChronoBeat.jsx` 放入 `Support Files/Scripts/ScriptUI Panels`。請只保留一份同名外掛。GitHub 自動產生的 Source code 不含編譯成品。安裝程式不會安裝 HotFX、範例或第三方腳本。
 
-原生效果依 AE 介面語言選擇文字編碼，非中文 AE 以英文顯示，腳本面板維持繁中。
+原生效果依 AE 介面語言選擇文字編碼，非中文 AE 以英文顯示，腳本面板右上方可即時切換繁體中文、日本語、English，預設繁中。面板會記住語言，切換時保留 MIDI 與編輯中的設定。
 
 ## 選擇樣式
 

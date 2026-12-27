@@ -3,6 +3,8 @@
 // Input is the string read with File.encoding = "BINARY".
 // ES3 only so the exact same code runs in ExtendScript and standalone Node tests.
 var ChronoMidi = (function () {
+    function tr(zh, ja, en) { return typeof cbText === "function" ? cbText(zh, ja, en) : zh; }
+
     var NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 
     function noteName(pitch) {
@@ -16,20 +18,20 @@ var ChronoMidi = (function () {
         var changes = [{tick: 0, order: 0}], notes = [], lastTick = 0;
 
         function fail(message) {
-            throw new Error("MIDI 第 " + (pos + 1) + " 位元組：" + message);
+            throw new Error(tr("MIDI 第 ", "MIDI ", "MIDI byte ") + (pos + 1) + tr(" 位元組：", " バイト目：", ": ") + message);
         }
         function need(n) {
-            if (n > limit - pos) fail("檔案或音軌不完整。");
+            if (n > limit - pos) fail(tr("檔案或音軌不完整。", "ファイルまたはトラックが途中で切れています。", "The file or track is incomplete."));
         }
         function readByte() {
             need(1);
             var b = data.charCodeAt(pos++);
-            if (b > 255) fail("請以二進位模式讀取檔案。");
+            if (b > 255) fail(tr("請以二進位模式讀取檔案。", "ファイルをバイナリモードで読み込んでください。", "Read the file in binary mode."));
             return b;
         }
         function seven() {
             var b = readByte();
-            if (b > 127) fail("事件資料超過 7 位元。");
+            if (b > 127) fail(tr("事件資料超過 7 位元。", "イベントデータが 7 ビットを超えています。", "Event data exceeds 7 bits."));
             return b;
         }
         function uint(size) {
@@ -44,7 +46,7 @@ var ChronoMidi = (function () {
                 n = n * 128 + (b & 127);
                 if (b < 128) return n;
             }
-            fail("變長數值超過四個位元組。");
+            fail(tr("變長數值超過四個位元組。", "可変長の値が 4 バイトを超えています。", "Variable-length value exceeds four bytes."));
         }
         function chunk() {
             need(8);
@@ -56,7 +58,7 @@ var ChronoMidi = (function () {
         }
         function addChange(value) {
             // The first entry is the synthetic default at tick zero.
-            if (changes.length > 100000) fail("速度及拍號事件超過 100000 筆，請先簡化速度曲線。");
+            if (changes.length > 100000) fail(tr("速度及拍號事件超過 100000 筆，請先簡化速度曲線。", "テンポと拍子のイベントが 100,000 件を超えています。テンポカーブを簡略化してください。", "More than 100,000 tempo and meter events. Simplify the tempo curve."));
             changes.push(value);
         }
         function track(number) {
@@ -65,7 +67,7 @@ var ChronoMidi = (function () {
                 tick += variable();
                 status = readByte();
                 if (status < 128) {
-                    if (!running) fail("音軌缺少 MIDI 狀態碼。");
+                    if (!running) fail(tr("音軌缺少 MIDI 狀態碼。", "トラックに MIDI ステータスバイトがありません。", "The track is missing a MIDI status byte."));
                     status = running;
                     pos--;
                 }
@@ -75,23 +77,23 @@ var ChronoMidi = (function () {
                     length = variable();
                     need(length);
                     if (meta === 0x2f) {
-                        if (length || pos !== limit) fail("音軌結尾格式不正確。");
+                        if (length || pos !== limit) fail(tr("音軌結尾格式不正確。", "トラック終了イベントの形式が正しくありません。", "Invalid end-of-track event."));
                         lastTick = Math.max(lastTick, tick);
                         return;
                     }
                     if (meta === 0x51) {
-                        if (length < 3) fail("速度事件不完整。");
+                        if (length < 3) fail(tr("速度事件不完整。", "テンポイベントが不完全です。", "Incomplete tempo event."));
                         tempo = uint(3);
-                        if (tempo < 60000) fail("速度無效或超過 1000 BPM。");
+                        if (tempo < 60000) fail(tr("速度無效或超過 1000 BPM。", "テンポが無効か、1,000 BPM を超えています。", "Tempo is invalid or exceeds 1,000 BPM."));
                         addChange({tick: tick, order: pos, tempo: tempo});
                         length -= 3;
                     } else if (meta === 0x58) {
-                        if (length < 4) fail("拍號事件不完整。");
+                        if (length < 4) fail(tr("拍號事件不完整。", "拍子イベントが不完全です。", "Incomplete time signature event."));
                         num = readByte();
                         exponent = readByte();
                         readByte(); // MIDI metronome clocks do not define the beat denominator.
-                        if (readByte() !== 8) fail("不支援自訂四分音符長度，請以每四分音符含 8 個三十二分音符匯出。");
-                        if (!num || num > 32 || exponent > 6) fail("支援的拍號分子為 1 到 32，分母為 1、2、4、8、16、32 或 64。");
+                        if (readByte() !== 8) fail(tr("不支援自訂四分音符長度，請以每四分音符含 8 個三十二分音符匯出。", "四分音符の長さの変更には対応していません。四分音符あたり三十二分音符 8 個で書き出してください。", "Custom quarter-note lengths are unsupported. Export with eight 32nd notes per quarter note."));
+                        if (!num || num > 32 || exponent > 6) fail(tr("支援的拍號分子為 1 到 32，分母為 1、2、4、8、16、32 或 64。", "拍子の分子は 1～32、分母は 1、2、4、8、16、32、64 に対応しています。", "Use a numerator from 1 to 32 and a denominator of 1, 2, 4, 8, 16, 32 or 64."));
                         addChange({tick: tick, order: pos, numerator: num, denominator: 1 << exponent});
                         length -= 4;
                     }
@@ -106,37 +108,37 @@ var ChronoMidi = (function () {
                     if (kind !== 12 && kind !== 13) {
                         b = seven();
                         if (kind === 9 && b !== 0) {
-                            if (notes.length >= 500000) fail("音符超過 500000 筆，請分段匯出。");
+                            if (notes.length >= 500000) fail(tr("音符超過 500000 筆，請分段匯出。", "ノートが 500,000 件を超えています。分割して書き出してください。", "More than 500,000 notes. Export in sections."));
                             notes.push({tick: tick, order: pos, note: a, channel: (status & 15) + 1,
                                         velocity: b, track: number});
                         }
                     }
                 } else {
-                    fail("音軌包含不支援的系統事件。");
+                    fail(tr("音軌包含不支援的系統事件。", "トラックに未対応のシステムイベントがあります。", "The track contains an unsupported system event."));
                 }
             }
-            fail("缺少音軌結尾事件。");
+            fail(tr("缺少音軌結尾事件。", "トラック終了イベントがありません。", "Missing end-of-track event."));
         }
 
         var header = chunk();
-        if (header.tag !== "MThd" || header.end < 14) fail("請選擇標準 MIDI 檔案。");
+        if (header.tag !== "MThd" || header.end < 14) fail(tr("請選擇標準 MIDI 檔案。", "標準 MIDI ファイルを選択してください。", "Choose a Standard MIDI File."));
         var format = uint(2), count = uint(2), ppq = uint(2);
-        if (format > 1) fail("只支援 MIDI 格式 0 與 1。請將獨立序列匯出為同一首曲子。");
-        if (!count || (format === 0 && count !== 1)) fail("音軌數量不正確。");
-        if (!ppq || ppq >= 32768) fail("需要 PPQ 時基，請勿使用 SMPTE 時碼。");
+        if (format > 1) fail(tr("只支援 MIDI 格式 0 與 1。請將獨立序列匯出為同一首曲子。", "MIDI 形式 0 と 1 のみ対応しています。個別のシーケンスを 1 曲にまとめて書き出してください。", "Only MIDI formats 0 and 1 are supported. Export separate sequences as one song."));
+        if (!count || (format === 0 && count !== 1)) fail(tr("音軌數量不正確。", "トラック数が正しくありません。", "Invalid track count."));
+        if (!ppq || ppq >= 32768) fail(tr("需要 PPQ 時基，請勿使用 SMPTE 時碼。", "SMPTE タイムコードではなく、PPQ で書き出してください。", "Export using PPQ timing instead of SMPTE timecode."));
         pos = header.end;
         var n = 0, block;
         while (pos < data.length) {
             block = chunk();
             if (block.tag === "MTrk") {
-                if (++n > count) fail("音軌數量超出檔頭記錄。");
+                if (++n > count) fail(tr("音軌數量超出檔頭記錄。", "トラック数がヘッダーの指定を超えています。", "More tracks than the header specifies."));
                 limit = block.end;
                 track(n);
                 limit = data.length;
             }
             pos = block.end;
         }
-        if (n !== count) fail("檔頭指定的音軌不完整。");
+        if (n !== count) fail(tr("檔頭指定的音軌不完整。", "ヘッダーで指定されたトラックが不足しています。", "Fewer tracks than the header specifies."));
 
         // A format 1 track can precede or follow the conductor track. Sort by
         // absolute tick, then file offset (ES3 sorting need not be stable).

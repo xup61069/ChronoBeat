@@ -8,7 +8,7 @@ import sys
 import tempfile
 import zipfile
 
-VERSION = "2.4.1"
+VERSION = "2.4.2"
 root = Path(__file__).resolve().parents[1]
 out = root / "dist"
 

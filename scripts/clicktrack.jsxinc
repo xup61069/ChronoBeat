@@ -2,6 +2,8 @@
 // Pure-JS 16-bit PCM mono WAV clicktrack / metronome synthesizer.
 // Zero external binaries; ES3 only so it runs in ExtendScript and standalone Node tests.
 var ChronoBeatClick = (function () {
+    function tr(zh, ja, en) { return typeof cbText === "function" ? cbText(zh, ja, en) : zh; }
+
     var PRESETS = ["woodblock", "beep", "soft"];
     var MAX_DURATION = 900; // 15 minutes safety cap (~39 MB at 22050 Hz mono 16-bit)
     var DEFAULT_SAMPLE_RATE = 22050;
@@ -147,7 +149,7 @@ var ChronoBeatClick = (function () {
                 else role = "beat";
                 events.push({time: t, role: role, bar: bar, beat: inBar, subdivision: sub});
             }
-            if (k === maxClicks) fail("節拍音軌事件超過 50000 個，請縮短範圍或關閉細分滴答。");
+            if (k === maxClicks) fail(tr("節拍音軌事件超過 50000 個，請縮短範圍或關閉細分滴答。", "クリック音が 50,000 件を超えています。範囲を短くするか、細分音をオフにしてください。", "More than 50,000 clicks. Shorten the range or turn off subdivision clicks."));
         } else if (plan.kind === "midi" && plan.midi && plan.midi.segments) {
             var segs = plan.midi.segments, i, seg, segStart, boundary, rateM, origin, first, tick, total, secTotal, sec, local, barAdd, inBarM, subM, roleM;
             for (i = 0; i < segs.length; i++) {
@@ -180,10 +182,10 @@ var ChronoBeatClick = (function () {
                     else roleM = "beat";
                     events.push({time: sec, role: roleM, bar: seg.bar + barAdd, beat: inBarM, subdivision: subM});
                 }
-                if (events.length === maxClicks) fail("節拍音軌事件超過 50000 個，請縮短範圍或關閉細分滴答。");
+                if (events.length === maxClicks) fail(tr("節拍音軌事件超過 50000 個，請縮短範圍或關閉細分滴答。", "クリック音が 50,000 件を超えています。範囲を短くするか、細分音をオフにしてください。", "More than 50,000 clicks. Shorten the range or turn off subdivision clicks."));
             }
         } else {
-            fail("沒有可用於產生節拍音軌的時間資料。");
+            fail(tr("沒有可用於產生節拍音軌的時間資料。", "クリックトラックの生成に必要なタイミング情報がありません。", "No timing data available to generate a click track."));
         }
         return events;
     }
@@ -191,8 +193,8 @@ var ChronoBeatClick = (function () {
     function synthesizeWav(events, start, end, options) {
         var opts = options || {};
         var duration = end - start;
-        if (!isFinite(duration) || duration <= 0) fail("節拍音軌長度必須大於零。");
-        if (duration > MAX_DURATION) fail("節拍音軌上限為 15 分鐘，請縮短範圍。");
+        if (!isFinite(duration) || duration <= 0) fail(tr("節拍音軌長度必須大於零。", "クリックトラックの長さは 0 秒より長くしてください。", "Click track duration must be greater than zero."));
+        if (duration > MAX_DURATION) fail(tr("節拍音軌上限為 15 分鐘，請縮短範圍。", "クリックトラックの上限は 15 分です。範囲を短くしてください。", "Click tracks are limited to 15 minutes. Shorten the range."));
         var sampleRate = Math.floor(Number(opts.sampleRate || DEFAULT_SAMPLE_RATE));
         if (sampleRate !== 22050 && sampleRate !== 44100 && sampleRate !== 11025 && sampleRate !== 48000) {
             sampleRate = DEFAULT_SAMPLE_RATE;

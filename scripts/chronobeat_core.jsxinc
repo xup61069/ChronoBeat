@@ -2,6 +2,10 @@
 // Timing, phrase markers, Beatgrid snap layers, BPM detection, clicktrack export,
 // and ChronoBeat visual integration. ES3 only (ExtendScript + Node vm tests).
 var ChronoBeatCore = (function () {
+    function tr(zh, ja, en) {
+        return typeof cbText === "function" ? cbText(zh, ja, en) : zh;
+    }
+
     var MATCH = "ChronoBeat BPM Clock";
     var MAX_EVENTS = 100000;
     var MAX_MARKERS = 5000;
@@ -13,16 +17,16 @@ var ChronoBeatCore = (function () {
     var ROLE_CLICK = "ChronoBeat:Click";
 
     var LABEL_COLOR_OPTIONS = [
-        {name: "預設", value: 0},
-        {name: "水藍", value: 14},
-        {name: "橘", value: 11},
-        {name: "紅", value: 1},
-        {name: "黃", value: 2},
-        {name: "綠", value: 9},
-        {name: "紫", value: 10},
-        {name: "藍", value: 8},
-        {name: "粉紅", value: 4},
-        {name: "奇偶交替 (青／紫)", value: -1}
+        {name: tr("預設", "デフォルト", "Default"), value: 0},
+        {name: tr("水藍", "シアン", "Cyan"), value: 14},
+        {name: tr("橘", "オレンジ", "Orange"), value: 11},
+        {name: tr("紅", "赤", "Red"), value: 1},
+        {name: tr("黃", "黄", "Yellow"), value: 2},
+        {name: tr("綠", "緑", "Green"), value: 9},
+        {name: tr("紫", "紫", "Purple"), value: 10},
+        {name: tr("藍", "青", "Blue"), value: 8},
+        {name: tr("粉紅", "ピンク", "Pink"), value: 4},
+        {name: tr("奇偶交替 (青／紫)", "交互（シアン／紫）", "Alternate (cyan/purple)"), value: -1}
     ];
 
     function fail(message) { throw new Error(message); }
@@ -30,27 +34,27 @@ var ChronoBeatCore = (function () {
     function finite(value, label, low, high) {
         var number = Number(value);
         if (!isFinite(number) || String(value) === "" || number < low || number > high) {
-            fail(label + " 必須介於 " + low + " 到 " + high + " 之間。");
+            fail(label + tr(" 必須介於 ", "は ", " must be between ") + low + tr(" 到 ", " ～ ", " and ") + high + tr(" 之間。", " の範囲で指定してください。", "."));
         }
         return number;
     }
 
     function validateRange(start, end) {
         if (!isFinite(start) || !isFinite(end) || start < 0 || end <= start) {
-            fail("開始時間必須早於結束時間，且起點不可小於零。");
+            fail(tr("開始時間必須早於結束時間，且起點不可小於零。", "開始時刻は 0 以上で、終了時刻より前にしてください。", "Start time must be nonnegative and earlier than the end time."));
         }
     }
 
     function validateManual(input) {
         var bpm = finite(input.bpm, "BPM", 1, 1000);
-        var numerator = finite(input.numerator, "拍號分子", 1, 32);
-        var denominator = finite(input.denominator, "拍號分母", 1, 64);
-        var subdivisions = finite(input.subdivisions, "每拍細分", 1, 12);
-        var swing = finite(input.swing, "搖擺比例", 50, 75);
+        var numerator = finite(input.numerator, tr("拍號分子", "拍子の分子", "Time signature numerator"), 1, 32);
+        var denominator = finite(input.denominator, tr("拍號分母", "拍子の分母", "Time signature denominator"), 1, 64);
+        var subdivisions = finite(input.subdivisions, tr("每拍細分", "拍の分割数", "Subdivisions per beat"), 1, 12);
+        var swing = finite(input.swing, tr("搖擺比例", "スウィング比率", "Swing"), 50, 75);
         if (Math.floor(numerator) !== numerator || Math.floor(subdivisions) !== subdivisions) {
-            fail("拍號分子與每拍細分必須是整數。");
+            fail(tr("拍號分子與每拍細分必須是整數。", "拍子の分子と拍の分割数には整数を指定してください。", "The numerator and subdivisions per beat must be integers."));
         }
-        if (!UNITS[denominator]) fail("拍號分母只支援 1、2、4、8、16、32、64。");
+        if (!UNITS[denominator]) fail(tr("拍號分母只支援 1、2、4、8、16、32、64。", "拍子の分母は 1、2、4、8、16、32、64 のいずれかです。", "The denominator must be 1, 2, 4, 8, 16, 32 or 64."));
         validateRange(input.start, input.end);
         return {bpm: bpm, numerator: numerator, denominator: denominator,
                 subdivisions: subdivisions, swing: swing};
@@ -124,7 +128,7 @@ var ChronoBeatCore = (function () {
 
     function manualEvents(input, unit) {
         var settings = validateManual(input);
-        if (unit !== "Bars" && unit !== "Beats" && unit !== "Subdivisions") fail("未知的格線單位。");
+        if (unit !== "Bars" && unit !== "Beats" && unit !== "Subdivisions") fail(tr("未知的格線單位。", "不明なグリッド単位です。", "Unknown grid unit."));
         var rate = unit === "Subdivisions" ? settings.subdivisions : 1;
         var step = 1;
         if (unit === "Bars") step = settings.numerator * rate;
@@ -142,14 +146,14 @@ var ChronoBeatCore = (function () {
             events.push(makeEvent(time, total, rate, settings.numerator, settings.denominator, unit,
                                   settings.swing, undefined, undefined, settings.bpm));
         }
-        if (k === MAX_EVENTS) fail("格線超過 100000 個事件，請縮短範圍或改用較少的細分。");
-        if (!events.length) fail("指定範圍內沒有格線。");
+        if (k === MAX_EVENTS) fail(tr("格線超過 100000 個事件，請縮短範圍或改用較少的細分。", "グリッドのイベント数が 100000 を超えました。範囲を短くするか、分割数を減らしてください。", "The grid exceeds 100,000 events. Shorten the range or reduce subdivisions."));
+        if (!events.length) fail(tr("指定範圍內沒有格線。", "指定範囲にグリッドがありません。", "No grid points in the selected range."));
         return events;
     }
 
     function validateMidi(midi) {
         if (!midi || !midi.segments || !midi.segments.length || !isFinite(midi.duration)) {
-            fail("沒有有效的 MIDI 時間資料。");
+            fail(tr("沒有有效的 MIDI 時間資料。", "有効な MIDI タイミング情報がありません。", "No valid MIDI timing data."));
         }
     }
 
@@ -157,7 +161,7 @@ var ChronoBeatCore = (function () {
     // may truncate a measure before its theoretical end, including mid-beat.
     function midiBarEnd(midi, count) {
         validateMidi(midi);
-        if (!isFinite(count) || count < 1 || Math.floor(count) !== count) fail("固定小節數必須是正整數。");
+        if (!isFinite(count) || count < 1 || Math.floor(count) !== count) fail(tr("固定小節數必須是正整數。", "固定小節数には正の整数を指定してください。", "The fixed bar count must be a positive integer."));
         var segments = midi.segments, i, s;
         for (i = 1; i < segments.length; i++) {
             s = segments[i];
@@ -172,9 +176,9 @@ var ChronoBeatCore = (function () {
     function midiEvents(midi, start, end, unit, subdivisions) {
         validateMidi(midi);
         validateRange(start, end);
-        subdivisions = finite(subdivisions, "每拍細分", 1, 12);
-        if (Math.floor(subdivisions) !== subdivisions) fail("每拍細分必須是整數。");
-        if (unit !== "Bars" && unit !== "Beats" && unit !== "Subdivisions") fail("未知的格線單位。");
+        subdivisions = finite(subdivisions, tr("每拍細分", "拍の分割数", "Subdivisions per beat"), 1, 12);
+        if (Math.floor(subdivisions) !== subdivisions) fail(tr("每拍細分必須是整數。", "拍の分割数には整数を指定してください。", "Subdivisions per beat must be an integer."));
+        if (unit !== "Bars" && unit !== "Beats" && unit !== "Subdivisions") fail(tr("未知的格線單位。", "不明なグリッド単位です。", "Unknown grid unit."));
         var events = [], i, s, boundary, sec, total, step, rate, origin, first, k, tick;
         var epsilon = 1e-7;
         for (i = 0; i < midi.segments.length; i++) {
@@ -207,16 +211,16 @@ var ChronoBeatCore = (function () {
                 var duplicate = events.length && Math.abs(events[events.length - 1].time - sec) < epsilon;
                 if (!duplicate) events.push(e);
             }
-            if (events.length === MAX_EVENTS) fail("格線超過 100000 個事件，請縮短範圍或改用較少的細分。");
+            if (events.length === MAX_EVENTS) fail(tr("格線超過 100000 個事件，請縮短範圍或改用較少的細分。", "グリッドのイベント数が 100000 を超えました。範囲を短くするか、分割数を減らしてください。", "The grid exceeds 100,000 events. Shorten the range or reduce subdivisions."));
         }
-        if (!events.length) fail("指定範圍內沒有 MIDI 格線。");
+        if (!events.length) fail(tr("指定範圍內沒有 MIDI 格線。", "指定範囲に MIDI グリッドがありません。", "No MIDI grid points in the selected range."));
         return events;
     }
 
     function lane() { return {times: [], values: []}; }
 
     function append(row, time, value) {
-        if (!isFinite(value) || Math.abs(value) > 1000000) fail("拍數超出外掛範圍，請縮短匯入區段。");
+        if (!isFinite(value) || Math.abs(value) > 1000000) fail(tr("拍數超出外掛範圍，請縮短匯入區段。", "拍数がプラグインの上限を超えています。読み込み範囲を短くしてください。", "Beat count exceeds the plug-in limit. Shorten the import range."));
         if (row.times.length && Math.abs(row.times[row.times.length - 1] - time) < 1e-9) {
             row.values[row.values.length - 1] = value;
             return;
@@ -259,7 +263,7 @@ var ChronoBeatCore = (function () {
             if ((track >= 0 && n.track !== track) || (channel >= 0 && n.channel !== channel) ||
                 (pitch >= 0 && n.note !== pitch) || n.velocity < minVel) continue;
             if (!group || Math.abs(group.time - time) > 1e-9) {
-                if (markers.length === MAX_MARKERS) fail("超過 5000 個音符標記，請縮小篩選範圍。");
+                if (markers.length === MAX_MARKERS) fail(tr("超過 5000 個音符標記，請縮小篩選範圍。", "ノートマーカーが 5000 個を超えました。フィルターを絞り込んでください。", "More than 5,000 note markers. Narrow the filters."));
                 group = {time: time, label: "", n: 0};
                 markers.push(group);
             }
@@ -302,11 +306,11 @@ var ChronoBeatCore = (function () {
 
     function normalizePhraseOptions(raw) {
         var opts = raw || {};
-        var interval = opts.interval === undefined ? 4 : finite(opts.interval, "段落間隔小節數", 1, 64);
-        var startBar = opts.startBar === undefined ? 1 : finite(opts.startBar, "起算小節", 1, 10000);
-        var startIndex = opts.startIndex === undefined ? 1 : finite(opts.startIndex, "起始編號", 0, 100000);
+        var interval = opts.interval === undefined ? 4 : finite(opts.interval, tr("段落間隔小節數", "フレーズの間隔（小節）", "Bars per phrase"), 1, 64);
+        var startBar = opts.startBar === undefined ? 1 : finite(opts.startBar, tr("起算小節", "開始小節", "Starting bar"), 1, 10000);
+        var startIndex = opts.startIndex === undefined ? 1 : finite(opts.startIndex, tr("起始編號", "開始番号", "Starting number"), 0, 100000);
         if (Math.floor(interval) !== interval || Math.floor(startBar) !== startBar || Math.floor(startIndex) !== startIndex) {
-            fail("段落小節數、起算小節與起始編號必須是整數。");
+            fail(tr("段落小節數、起算小節與起始編號必須是整數。", "フレーズの小節数、開始小節、開始番号には整数を指定してください。", "The phrase length, starting bar and starting number must be integers."));
         }
         var style = opts.style || "seq";
         var validStyle = false;
@@ -388,7 +392,7 @@ var ChronoBeatCore = (function () {
 
     function detectBpmFromMarkers(times, denominator) {
         denominator = denominator || 4;
-        if (!times || times.length < 2) fail("至少需要 2 個標記才能反推 BPM。");
+        if (!times || times.length < 2) fail(tr("至少需要 2 個標記才能反推 BPM。", "BPM の推定にはマーカーが 2 個以上必要です。", "At least two markers are needed to estimate BPM."));
         var sorted = [], i;
         for (i = 0; i < times.length; i++) {
             var v = Number(times[i]);
@@ -401,7 +405,7 @@ var ChronoBeatCore = (function () {
                 dedup.push(sorted[i]);
             }
         }
-        if (dedup.length < 2) fail("標記過少或時間過密，無法反推 BPM。");
+        if (dedup.length < 2) fail(tr("標記過少或時間過密，無法反推 BPM。", "マーカーが少なすぎるか、間隔が短すぎるため BPM を推定できません。", "Too few markers or too little spacing to estimate BPM."));
         var intervals = [];
         for (i = 1; i < dedup.length; i++) {
             intervals.push(dedup[i] - dedup[i - 1]);
@@ -410,7 +414,7 @@ var ChronoBeatCore = (function () {
         sortedInt.sort(function (a, b) { return a - b; });
         var mid = Math.floor(sortedInt.length / 2);
         var median = sortedInt.length % 2 ? sortedInt[mid] : (sortedInt[mid - 1] + sortedInt[mid]) / 2;
-        if (median <= 0) fail("無法計算有效的標記間隔。");
+        if (median <= 0) fail(tr("無法計算有效的標記間隔。", "有効なマーカー間隔を計算できません。", "Cannot calculate a valid marker interval."));
         // Filter out stray double-taps or pauses beyond +-20% of median interval.
         var sum = 0, used = 0, minDt = 1e9, maxDt = 0;
         for (i = 0; i < intervals.length; i++) {
@@ -423,7 +427,7 @@ var ChronoBeatCore = (function () {
         }
         var avg = used > 0 ? sum / used : median;
         var bpm = 240 / (avg * denominator);
-        if (!isFinite(bpm) || bpm < 1 || bpm > 1000) fail("反推的 BPM 超出範圍 (1–1000)：" + bpm.toFixed(2));
+        if (!isFinite(bpm) || bpm < 1 || bpm > 1000) fail(tr("反推的 BPM 超出範圍 (1–1000)：", "推定 BPM が範囲外です（1～1000）：", "Estimated BPM is outside the range 1–1000: ") + bpm.toFixed(2));
         var spreadPct = used > 1 ? ((maxDt - minDt) / avg) * 100 : 0;
         return {
             bpm: Math.round(bpm * 100) / 100,
@@ -439,7 +443,7 @@ var ChronoBeatCore = (function () {
         var s = plan.settings;
         var laneAt = function (value) { return {times: [plan.start], values: [value]}; };
         var totalEnd = (plan.end - plan.start) * s.bpm * s.denominator / 240;
-        if (Math.abs(totalEnd) > 1000000) fail("拍數超出外掛範圍，請縮短匯入區段。");
+        if (Math.abs(totalEnd) > 1000000) fail(tr("拍數超出外掛範圍，請縮短匯入區段。", "拍数がプラグインの上限を超えています。読み込み範囲を短くしてください。", "Beat count exceeds the plug-in limit. Shorten the import range."));
         return {
             bpm: laneAt(s.bpm), beats: laneAt(s.numerator), unit: laneAt(UNITS[s.denominator]),
             origin: laneAt(0), bar: laneAt(0),
@@ -454,7 +458,7 @@ var ChronoBeatCore = (function () {
         if (input.snapToFrames && input.fps > 0) {
             events = applyFrameSnap(events, input.fps, input.start, input.end);
             bars = applyFrameSnap(bars, input.fps, input.start, input.end);
-            if (!events.length) fail("對齊影格後範圍內沒有格線。");
+            if (!events.length) fail(tr("對齊影格後範圍內沒有格線。", "フレームに合わせると指定範囲にグリッドが残りません。", "No grid points remain in range after snapping to frames."));
         }
         var plan = {
             kind: "manual",
@@ -483,7 +487,7 @@ var ChronoBeatCore = (function () {
         if (input.snapToFrames && input.fps > 0) {
             events = applyFrameSnap(events, input.fps, input.start, input.end);
             bars = applyFrameSnap(bars, input.fps, input.start, input.end);
-            if (!events.length) fail("對齊影格後範圍內沒有 MIDI 格線。");
+            if (!events.length) fail(tr("對齊影格後範圍內沒有 MIDI 格線。", "フレームに合わせると指定範囲に MIDI グリッドが残りません。", "No MIDI grid points remain in range after snapping to frames."));
         }
         var markers = noteFilter ? collectMarkers(
             midi.notes, input.start, input.end,
@@ -503,7 +507,7 @@ var ChronoBeatCore = (function () {
             markers: markers,
             phraseMarkers: input.phrase ? buildPhraseMarkers(bars, input.end, input.phrase) : [],
             midi: midi,
-            sourceName: "MIDI · " + midi.duration.toFixed(2) + " 秒"
+            sourceName: "MIDI · " + midi.duration.toFixed(2) + tr(" 秒", " 秒", " s")
         };
     }
 
@@ -519,7 +523,7 @@ var ChronoBeatCore = (function () {
             prop = effect.property(label);
             if (prop) return prop;
         }
-        fail("找不到 ChronoBeat 的「" + label + "」。請安裝 ChronoBeat 2.1 或更新版並重新啟動。");
+        fail(tr("找不到 ChronoBeat 的「", "ChronoBeat の「", "Missing ChronoBeat control “") + label + tr("」。請安裝 ChronoBeat 2.1 或更新版並重新啟動。", "」が見つかりません。ChronoBeat 2.1 以降をインストールして AE を再起動してください。", "”. Install ChronoBeat 2.1 or later and restart AE."));
     }
 
     function setControl(effect, id, label, value) {
@@ -536,7 +540,7 @@ var ChronoBeatCore = (function () {
     }
 
     function writeKeys(prop, times, values, interpolation, holdMask, keepSingleKey) {
-        if (!prop) fail("找不到用於格線的關鍵影格屬性。");
+        if (!prop) fail(tr("找不到用於格線的關鍵影格屬性。", "グリッド用のキーフレームプロパティが見つかりません。", "Cannot find the keyframe property for the grid."));
         clearKeys(prop);
         if (!times.length) return;
         if (times.length === 1 && !keepSingleKey) { prop.setValue(values[0]); return; }
@@ -544,7 +548,7 @@ var ChronoBeatCore = (function () {
         else {
             for (var n = 0; n < times.length; n++) prop.setValueAtTime(times[n], values[n]);
         }
-        if (prop.numKeys !== times.length) fail(prop.name + " 的事件過密，AE 無法分辨相鄰時間。");
+        if (prop.numKeys !== times.length) fail(prop.name + tr(" 的事件過密，AE 無法分辨相鄰時間。", " のイベント間隔が短すぎて、AE が隣接する時刻を区別できません。", " events are too close together for AE to distinguish."));
         var holdType = typeof KeyframeInterpolationType !== "undefined" ? KeyframeInterpolationType.HOLD : "HOLD";
         for (var k = 1; k <= prop.numKeys; k++) {
             var target = (holdMask && holdMask[k - 1]) ? holdType : interpolation;
@@ -644,8 +648,8 @@ var ChronoBeatCore = (function () {
         var phraseTarget = resolvePhraseTarget(options);
         var layerPhrases = (phraseTarget === "layer" || phraseTarget === "both") ? (plan.phraseMarkers || []) : [];
 
-        var unitLabel = {Bars: "小節", Beats: "拍點", Subdivisions: "細分"};
-        layer.name = "ChronoBeat 格線 · " + plan.sourceName + " · " + unitLabel[plan.unit];
+        var unitLabel = {Bars: tr("小節", "小節", "Bars"), Beats: tr("拍點", "拍", "Beats"), Subdivisions: tr("細分", "分割", "Subdivisions")};
+        layer.name = tr("ChronoBeat 格線 · ", "ChronoBeat グリッド · ", "ChronoBeat Grid · ") + plan.sourceName + " · " + unitLabel[plan.unit];
         layer.startTime = 0;
         layer.inPoint = plan.start;
         layer.outPoint = plan.end;
@@ -720,7 +724,7 @@ var ChronoBeatCore = (function () {
     }
 
     function writeVisualContent(layer, plan, options, isUpdate) {
-        layer.name = "ChronoBeat 視覺 · " + plan.sourceName;
+        layer.name = tr("ChronoBeat 視覺 · ", "ChronoBeat ビジュアル · ", "ChronoBeat Visual · ") + plan.sourceName;
         layer.startTime = 0;
         layer.inPoint = plan.start;
         layer.outPoint = plan.end;
@@ -731,7 +735,7 @@ var ChronoBeatCore = (function () {
         var effect = isUpdate ? findVisualEffect(layer) : null;
         if (!effect) {
             if (!effects.canAddProperty(MATCH)) {
-                fail("請先安裝 ChronoBeat 原生外掛 v2.1 或更新版，重新啟動 AE 後再試。");
+                fail(tr("請先安裝 ChronoBeat 原生外掛 v2.1 或更新版，重新啟動 AE 後再試。", "ChronoBeat ネイティブプラグイン v2.1 以降をインストールし、AE を再起動してください。", "Install ChronoBeat native plug-in v2.1 or later, then restart AE."));
             }
             effect = effects.addProperty(MATCH);
         }
@@ -739,8 +743,8 @@ var ChronoBeatCore = (function () {
         if (!isUpdate) setControl(effect, 59, "Composite Over Source", 1);
         if (effect.numProperties >= 78) {
             var values = [1, 6, 7, 2, 3, 4, 5];
-            setControl(effect, 70, "樣式", values[style] || 1);
-            if (!isUpdate) setControl(effect, 49, "顯示讀數", 1);
+            setControl(effect, 70, tr("樣式", "スタイル", "Style"), values[style] || 1);
+            if (!isUpdate) setControl(effect, 49, tr("顯示讀數", "数値を表示", "Show Readouts"), 1);
         } else {
             // v2.1–2.3 used independent toggles for the clock and mozuya dial.
             var nativeStyle = style <= 2 ? 0 : style - 2;
@@ -841,7 +845,7 @@ var ChronoBeatCore = (function () {
                 }
             } catch (ignore3) {}
         }
-        if (!baseDir) fail("無法決定節拍音軌 WAV 的儲存資料夾，請改用「另存 WAV」。");
+        if (!baseDir) fail(tr("無法決定節拍音軌 WAV 的儲存資料夾，請改用「另存 WAV」。", "クリックトラックの WAV 保存先が不明です。「WAV を別名で保存」で指定してください。", "Cannot determine the click track folder. Choose Save WAV As."));
         var folder = new Folder(baseDir);
         if (!folder.exists) folder.create();
         var stamp = new Date().getTime();
@@ -865,7 +869,7 @@ var ChronoBeatCore = (function () {
     }
 
     function addClickTrack(comp, plan, options, created) {
-        if (typeof ChronoBeatClick === "undefined") fail("未載入節拍音軌模組。");
+        if (typeof ChronoBeatClick === "undefined") fail(tr("未載入節拍音軌模組。", "クリックトラックモジュールが読み込まれていません。", "Click track module is not loaded."));
         var clickEvents = ChronoBeatClick.buildEvents(plan, {
             subTicks: !!options.clickSubTicks,
             subdivisions: plan.subdivisions,
@@ -881,16 +885,16 @@ var ChronoBeatCore = (function () {
         var outPath = resolveClickOutputPath(comp, plan, options);
         var wavFile = new File(outPath);
         wavFile.encoding = "BINARY";
-        if (!wavFile.open("w")) fail("無法寫入節拍音軌檔案：" + (wavFile.error || outPath));
+        if (!wavFile.open("w")) fail(tr("無法寫入節拍音軌檔案：", "クリックトラックのファイルに書き込めません：", "Cannot write the click track file: ") + (wavFile.error || outPath));
         try {
             if (!wavFile.write(rendered.wav) || wavFile.error) {
-                fail("寫入節拍音軌 WAV 失敗：" + (wavFile.error || outPath));
+                fail(tr("寫入節拍音軌 WAV 失敗：", "クリックトラックの WAV 書き込みに失敗しました：", "Failed to write the click track WAV: ") + (wavFile.error || outPath));
             }
         } finally {
             wavFile.close();
         }
         if (wavFile.length !== rendered.wav.length) {
-            fail("節拍音軌 WAV 長度不一致（實際 " + wavFile.length + "，預期 " + rendered.wav.length + "）。");
+            fail(tr("節拍音軌 WAV 長度不一致（實際 ", "クリックトラックの WAV サイズが一致しません（実際 ", "Click track WAV size mismatch (actual ") + wavFile.length + tr("，預期 ", "、期待値 ", ", expected ") + rendered.wav.length + tr("）。", "）。", ")."));
         }
         var importOpts = new ImportOptions(wavFile);
         var footage = app.project.importFile(importOpts);
@@ -900,7 +904,7 @@ var ChronoBeatCore = (function () {
         }
         var layer = comp.layers.add(footage);
         created.push({layer: layer, source: footage});
-        layer.name = "ChronoBeat 節拍音軌 · " + plan.sourceName;
+        layer.name = tr("ChronoBeat 節拍音軌 · ", "ChronoBeat クリックトラック · ", "ChronoBeat Click Track · ") + plan.sourceName;
         layer.startTime = plan.start;
         layer.inPoint = plan.start;
         layer.outPoint = plan.end;
@@ -914,7 +918,7 @@ var ChronoBeatCore = (function () {
         var phrases = plan.phraseMarkers || [];
         if (!phrases.length) return 0;
         var mp = comp.markerProperty;
-        if (!mp) fail("此版本 AE 不支援合成標記（comp.markerProperty），請改選「格線圖層」。");
+        if (!mp) fail(tr("此版本 AE 不支援合成標記（comp.markerProperty），請改選「格線圖層」。", "このバージョンの AE はコンポジションマーカーに対応していません。グリッドレイヤーを選択してください。", "This AE version does not support composition markers. Choose the grid layer."));
         if (options.replaceCompMarkers) {
             clearMarkersInRange(mp, plan.start, plan.end);
         } else if (mp.numKeys) {
@@ -943,19 +947,19 @@ var ChronoBeatCore = (function () {
         var hasClick = !!options.createClick;
 
         if (!options.createGuide && !options.createVisual && !hasClick && !wantsCompPhrase) {
-            fail("請至少選擇一項輸出：格線圖層、段落標記（合成）、節拍音軌或 ChronoBeat 視覺。");
+            fail(tr("請至少選擇一項輸出：格線圖層、段落標記（合成）、節拍音軌或 ChronoBeat 視覺。", "出力を 1 つ以上選択してください（グリッドレイヤー、コンポジションのフレーズマーカー、クリックトラック、ビジュアル）。", "Choose at least one output: grid layer, composition phrase markers, click track or visual."));
         }
         if (options.createGuide && !options.markers && !options.keys && !hasNotes && !wantsLayerPhrase) {
-            fail("請至少勾選格線標記、段落標記（圖層）或關鍵影格。");
+            fail(tr("請至少勾選格線標記、段落標記（圖層）或關鍵影格。", "グリッドマーカー、レイヤーのフレーズマーカー、キーフレームのいずれかを選択してください。", "Select grid markers, layer phrase markers or keyframes."));
         }
         if (hasNotes && !options.createGuide) {
-            fail("音符標記需要格線圖層，請勾選建立格線圖層。");
+            fail(tr("音符標記需要格線圖層，請勾選建立格線圖層。", "ノートマーカーにはグリッドレイヤーが必要です。グリッドレイヤーを有効にしてください。", "Enable the grid layer to add note markers."));
         }
         if (wantsLayerPhrase && !options.createGuide) {
-            fail("圖層段落標記需要格線圖層，或請改選「合成時間軸」。");
+            fail(tr("圖層段落標記需要格線圖層，或請改選「合成時間軸」。", "フレーズマーカー用のグリッドレイヤーを有効にするか、コンポジションのタイムラインを選択してください。", "Enable the grid layer for phrase markers or choose the composition timeline."));
         }
         if (wantsPhrase && !plan.phraseMarkers.length) {
-            fail("指定範圍內沒有符合條件的段落標記。");
+            fail(tr("指定範圍內沒有符合條件的段落標記。", "指定範囲に条件に合うフレーズマーカーがありません。", "No matching phrase markers in the selected range."));
         }
         return {wantsCompPhrase: wantsCompPhrase, wantsLayerPhrase: wantsLayerPhrase};
     }
@@ -964,7 +968,7 @@ var ChronoBeatCore = (function () {
         var check = validateApplyOptions(plan, options);
         var created = [], i, item, clickInfo = null, compMarkers = 0;
         var undo = app.beginUndoGroup ? true : false;
-        if (undo) app.beginUndoGroup("ChronoBeat · 建立節拍格線");
+        if (undo) app.beginUndoGroup(tr("ChronoBeat · 建立節拍格線", "ChronoBeat · ビートグリッドを作成", "ChronoBeat · Create beat grid"));
         try {
             if (options.createGuide) addGuide(comp, plan, options, created);
             if (options.createVisual) addVisual(comp, plan, options, created);
@@ -1005,7 +1009,7 @@ var ChronoBeatCore = (function () {
 
     function updateSelectedInComp(comp, plan, options) {
         var sel = comp.selectedLayers || [];
-        if (!sel.length) fail("請先選取要更新的 ChronoBeat 圖層（格線、視覺或節拍音軌）。");
+        if (!sel.length) fail(tr("請先選取要更新的 ChronoBeat 圖層（格線、視覺或節拍音軌）。", "更新する ChronoBeat レイヤー（グリッド、ビジュアル、クリックトラック）を選択してください。", "Select the ChronoBeat grid, visual or click track layer to update."));
         var guides = [], visuals = [], clicks = [], i, role;
         for (i = 0; i < sel.length; i++) {
             role = classifyLayer(sel[i]);
@@ -1014,14 +1018,14 @@ var ChronoBeatCore = (function () {
             else if (role === "click") clicks.push(sel[i]);
         }
         if (!guides.length && !visuals.length && !clicks.length) {
-            fail("選取的圖層不是 ChronoBeat 圖層（請選取 格線／視覺／節拍音軌 圖層）。");
+            fail(tr("選取的圖層不是 ChronoBeat 圖層（請選取 格線／視覺／節拍音軌 圖層）。", "選択したレイヤーは ChronoBeat のレイヤーではありません。グリッド、ビジュアル、クリックトラックのいずれかを選択してください。", "No ChronoBeat layers selected. Choose a grid, visual or click track layer."));
         }
         var phraseTarget = resolvePhraseTarget(options);
         var wantsCompPhrase = (phraseTarget === "comp" || phraseTarget === "both") &&
             (plan.phraseMarkers && plan.phraseMarkers.length > 0);
         var created = [], updated = 0, compMarkers = 0, clickInfo = null;
         var undo = app.beginUndoGroup ? true : false;
-        if (undo) app.beginUndoGroup("ChronoBeat · 更新節拍圖層");
+        if (undo) app.beginUndoGroup(tr("ChronoBeat · 更新節拍圖層", "ChronoBeat · ビートレイヤーを更新", "ChronoBeat · Update beat layers"));
         try {
             for (i = 0; i < guides.length; i++) {
                 writeGuideContent(guides[i], plan, options, true);

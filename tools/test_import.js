@@ -615,6 +615,7 @@ function runPanel(opts = {}) {
         }
         remove(item) {
             const i = this.items.indexOf(item); if (i >= 0) this.items.splice(i, 1);
+            const child = this.children.indexOf(item); if (child >= 0) this.children.splice(child, 1);
         }
         get selection() { return this._selection; }
         set selection(value) {
@@ -768,5 +769,24 @@ for (const replace of [false, true]) {
     c.replaceCompMarkers.value = replace;
     c.applyButton.onClick();
     assert.deepEqual(mp.entries.map(e => e.comment), [replace ? '1' : 'head', '2', 'tail']);
+}
+{
+    const run = runPanel({duration: 40});
+    let c = run.controls;
+    const count = run.window.children.length;
+    c.loadMidi.onClick();
+    c.bpm.text = '133.5';
+    c.tabs.selection = c.midiTab;
+    for (const [index, label, code] of [[1, 'テンポ', 'ja'], [2, 'Tempo', 'en'], [0, '節拍', 'zh-TW']]) {
+        c.languageMenu.selection = index;
+        c.languageMenu.onChange();
+        c = run.window._chronobeat;
+        assert.equal(c.manualTab.text, label);
+        assert.equal(c.tabs.selection, c.midiTab);
+        assert.equal(c.bpm.text, '133.5');
+        assert.equal(c.midiFileLabel.text, 'Mixed-Meter.mid');
+        assert.equal(run.window.children.length, count);
+        assert.equal(run.host.context.app.settings.getSetting('ChronoBeatPanel', 'language'), code);
+    }
 }
 console.log('PASS: ES3 lint, MIDI summary, 224 meters, phrase markers (1-2-3-4-5), BPM detect, clicktrack WAV, frame snap, Beatgrid keys, update-in-place, rollback and ScriptUI panel');
