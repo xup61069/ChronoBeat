@@ -1,4 +1,6 @@
 // Converts a CUDA fatbin into a C++ header with an embedded byte array.
+// Copyright (C) 2026 xup61069
+// SPDX-License-Identifier: GPL-3.0-or-later
 const fs = require('fs');
 const path = require('path');
 const input = process.argv[2];

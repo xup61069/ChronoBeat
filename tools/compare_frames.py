@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Pixel-compare two directories of rendered frames (TIFF / PNG, same file names).
 
+Copyright (C) 2026 xup61069 - SPDX-License-Identifier: GPL-3.0-or-later
+
 Usage:
     python tools/compare_frames.py <reference_dir> <test_dir> [--threshold 2]
 

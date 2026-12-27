@@ -1,3 +1,7 @@
+/* ChronoBeat PiPL resource
+ * Copyright (C) 2026 xup61069
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
 #include "AEConfig.h"
 #include "AE_EffectVers.h"
 

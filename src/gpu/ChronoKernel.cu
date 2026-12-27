@@ -1,5 +1,7 @@
 // ChronoBeat - CUDA kernel wrapper. Compiled offline to a fatbin and embedded
 // into the plug-in; loaded through the CUDA driver API (nvcuda.dll).
+// Copyright (C) 2026 xup61069
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include "RenderCore.h"
 
 extern "C" __global__ void ChronoBeatRenderKernel(

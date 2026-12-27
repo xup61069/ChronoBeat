@@ -1,4 +1,6 @@
 // ChronoBeat - After Effects effect plug-in (GPU accelerated, SmartFX).
+// Copyright (C) 2026 xup61069
+// SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
 #define CHRONO_NAME          "ChronoBeat"

@@ -1,4 +1,6 @@
 // ChronoBeat - shared render parameter block (host + CUDA device).
+// Copyright (C) 2026 xup61069
+// SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
 struct RenderParams

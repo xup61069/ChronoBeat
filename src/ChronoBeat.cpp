@@ -1,4 +1,6 @@
 // ChronoBeat - After Effects effect plug-in
+// Copyright (C) 2026 xup61069
+// SPDX-License-Identifier: GPL-3.0-or-later
 // GPU accelerated (CUDA via the AE GPU device suite) with a pixel-identical CPU fallback.
 
 #include "ChronoBeat.h"

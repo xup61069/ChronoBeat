@@ -1,4 +1,6 @@
 // Standalone renderer used to iterate on the look without loading After Effects.
+// Copyright (C) 2026 xup61069
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Build: cl /O2 /EHsc /I..\src render_test.cpp /Fe:render_test.exe
 #include "../src/RenderCore.h"
 #include <stdio.h>

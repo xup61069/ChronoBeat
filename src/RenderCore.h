@@ -1,4 +1,6 @@
 // ChronoBeat - procedural renderer shared by the CPU fallback and the CUDA kernel.
+// Copyright (C) 2026 xup61069
+// SPDX-License-Identifier: GPL-3.0-or-later
 // All coordinates are "design units": the original 250x250 artwork maps to a
 // 250-unit square centered on (0,0), x right, y down.
 #pragma once

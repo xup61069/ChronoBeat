@@ -1,6 +1,8 @@
 @echo off
 rem ---------------------------------------------------------------------------
 rem  ChronoBeat build script (Windows x64)
+rem  Copyright (C) 2026 xup61069
+rem  SPDX-License-Identifier: GPL-3.0-or-later
 rem
 rem    build.cmd all         build the AE plug-in (dist\ChronoBeat.aex)
 rem    build.cmd kernel      compile + embed the CUDA fatbin only
