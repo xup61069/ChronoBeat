@@ -98,23 +98,37 @@ ChronoBeat は同じ拍スケジュールを共有する 2 つの部分で構成
 | `ChronoBeat.aex` | `Support Files\Plug-ins\ChronoBeat\ChronoBeat.aex` |
 | `ChronoBeat.jsx` | `Support Files\Scripts\ScriptUI Panels\ChronoBeat.jsx` |
 
-### 方法 2：手動インストール（win64 ZIP）
+### 方法 2：win64 ZIP（インストーラー不要：`Install.bat` を実行するかフォルダーを上書き）
 
-1. `ChronoBeat-2.4.2-win64.zip` をダウンロードして解凍します。
-2. `dist\ChronoBeat.aex` を `Support Files\Plug-ins\ChronoBeat\` にコピーします（フォルダーがなければ作成）。
-3. `dist\ChronoBeat.jsx` を `Support Files\Scripts\ScriptUI Panels\` にコピーします。
-4. After Effects を再起動します。
+`ChronoBeat-2.4.2-win64.zip` はインストールに必要なファイルだけを含み、解凍後のフォルダー構成は After Effects の `Support Files` と同じです：
+
+```text
+（解凍したフォルダー）
+├─ Install.bat                         ← ダブルクリックで自動インストール
+├─ Plug-ins\ChronoBeat\ChronoBeat.aex
+├─ Scripts\ScriptUI Panels\ChronoBeat.jsx
+├─ README.md
+└─ LICENSE
+```
+
+- **自動インストール**：After Effects を終了してから `Install.bat` をダブルクリックし、UAC で「はい」を選びます。バッチファイルは次の処理を行います：
+  1. `AfterFX.exe`／`aerender.exe` が実行されていないことを確認；
+  2. レジストリと `%ProgramFiles%\Adobe\Adobe After Effects 20*` からすべての AE（2026／2027 など）を検出して順にインストール。見つからない場合は AE フォルダー（または `Support Files`）をウィンドウにドラッグするよう求めます；
+  3. `Plug-ins` の下に二重読み込みになる別の `ChronoBeat.aex` がないか確認；
+  4. 既存ファイルを `%USERPROFILE%\ChronoBeat-Backups\<タイムスタンプ>-bat\` にバックアップし、旧版の残骸（`Scripts\ChronoBeat MIDI.jsx` など）を削除してから、新しい `ChronoBeat.aex` と `ChronoBeat.jsx` をコピーし、内容を 1 バイトずつ照合。
+  完了後、AE を再起動します。単一フォルダーを指定することもできます：`Install.bat "D:\Adobe After Effects 2027"`（またはその `Support Files`）。
+- **フォルダーを手動で上書き**：AE を終了し、解凍した `Plug-ins` と `Scripts` フォルダーを `...\Adobe After Effects 20xx\Support Files\` にドラッグ（またはコピー＆貼り付け）し、Windows の確認で「マージ／上書き」を選びます。独自の AE インストール先には、解凍したフォルダーの中身をそのまま上書きします。
 
 注意：
 
-- 同名プラグインは **1 つだけ** にしてください。`Plug-ins` 内の別の場所に `ChronoBeat.aex` があると二重に読み込まれます（インストーラーはこの状態を検出して停止します）。
-- v2.1–v2.3 の `Scripts\ChronoBeat MIDI.jsx` が残っている場合は削除してください。
-- GitHub が自動生成する Source code には **コンパイル済みバイナリは含まれません**。すぐ使う場合は Releases の Setup か win64 ZIP を利用してください。
-- インストーラーは HotFX、サンプルプロジェクト、サードパーティスクリプトをインストールしません。win64 ZIP にはソース一式、`presets/`、`demo/`、`previews/`、`tools/`、任意の HotFX モジュール `dist\chronobeat_v2.cpp` も含まれます。
+- 同名プラグインは **1 つだけ** にしてください。`Plug-ins` 内の別の場所に `ChronoBeat.aex` があると二重に読み込まれます。`Install.bat` とインストーラーの両方がこの状態を検出して停止します。
+- v2.1–v2.3 では `Scripts\ChronoBeat MIDI.jsx` を使用していました。`Install.bat` はバックアップ後に自動削除します。フォルダーを手動で上書きする場合は自分で削除してください。
+- `win64.zip` にはインストールに必要なファイルだけが入っています。GitHub が自動生成する Source code には **コンパイル済みバイナリは含まれません**。ソース、`presets/`、`demo/`、`previews/`、`tools/`、HotFX モジュール（ビルド後の `dist\chronobeat_v2.cpp`）は GitHub リポジトリにあり、フルビルドで `dist\ChronoBeat.aex`、`dist\ChronoBeat.jsx`、`dist\chronobeat_v2.cpp` が生成されます。
+- インストーラーは HotFX、サンプルプロジェクト、サードパーティスクリプトをインストールしません。
 
 ### 更新とアンインストール
 
-- **更新**：AE を終了して新しい Setup を実行するだけです。旧ファイルは `%USERPROFILE%\ChronoBeat-Backups\` に自動バックアップされます。
+- **更新**：AE を終了して新しい Setup を実行するか、`Install.bat` を実行／フォルダーを上書きします。旧ファイルは `%USERPROFILE%\ChronoBeat-Backups\` に自動バックアップされます。
 - **アンインストール**：専用のアンインストーラーはありません。上記 2 ファイルを削除してください（必要ならバックアップから復元）。既存プロジェクトのエフェクトやレイヤーは変更されません。
 
 ---
@@ -425,12 +439,12 @@ build\render_test.exe clock 600 0.5 128 out.bmp :: スタイル 画素数 秒 BP
 node tools\test_midi.js                         :: MIDI 解析とタイミングの単体テスト
 python tools\package.py --jsx-only              :: 4 スクリプトを dist\ChronoBeat.jsx に結合
 node tools\test_import.js "dist\ChronoBeat.jsx" :: モック AE 環境でパネルをインポートしてテスト
-python tools\package.py                         :: HotFX モジュール、インストーラー、win64.zip、.sha256 を生成
+python tools\package.py                         :: HotFX モジュール、インストーラー、簡易 win64.zip、.sha256 を生成
 ```
 
 - `build.cmd standalone` は Adobe SDK も CUDA も不要です。`host-test` は SDK ヘッダーとビルド済み fatbin が必要。`gpu-test` は NVIDIA GPU と CUDA Toolkit の `cuda.lib` が必要です。
 - `python tools\package.py --test-installer` は一時フォルダーでダミーペイロードを使ってインストーラーをビルド・テストします。
-- `tools/package.py` は Git 管理下の全ファイルに `dist/ChronoBeat.aex`、`dist/ChronoBeat.jsx`、`dist/chronobeat_v2.cpp` を加えて `dist/ChronoBeat-<版>-win64.zip` を作成し、`ChronoBeat-<版>-Setup.exe` と `.sha256` を生成します。現在のバージョン定数は `2.4.2` です。
+- `tools/package.py` は `ChronoBeat-<版>-Setup.exe`、**簡易ドロップイン版** `ChronoBeat-<版>-win64.zip`、`.sha256` を出力します（現在のバージョン定数は `2.4.2`）。win64.zip には `Install.bat`、`Plug-ins\ChronoBeat\ChronoBeat.aex`、`Scripts\ScriptUI Panels\ChronoBeat.jsx`、`README.md`、`LICENSE` だけが入り、構成は AE の `Support Files` と同じです。解凍後はフォルダーをそのまま上書きするか、`Install.bat` を実行します。
 - CI（GitHub Actions `standalone-renderer`）：`package.py --test-installer`、`test_midi.js`、`package.py --jsx-only`、`test_import.js`、`build.cmd standalone`、`render_test.exe --test` を実行し、時計・Sound Sync・ハイブリッドと 7/8 拍のタイムライン／軌道／バウンド／振り子をスモークレンダリングします。
 
 ---
@@ -464,7 +478,8 @@ ChronoBeat/
 ├─ tools/
 │   ├─ embed_fatbin.js           fatbin → C++ ヘッダー
 │   ├─ build_hotfx.py            dist/chronobeat_v2.cpp（HotFX モジュール）を生成
-│   ├─ package.py                パネル結合、インストーラー、win64.zip、.sha256
+│   ├─ package.py                パネル結合、インストーラー、簡易 win64.zip、.sha256
+│   ├─ install.bat               win64.zip 内の簡易インストーラー（AE 検出、バックアップ、コピー）
 │   ├─ render_test.cpp／render_tests.h／render_bench.h／render_presets.h
 │   ├─ host_test.cpp／gpu_test.cpp   モックホストテスト、CUDA 比較と計測
 │   ├─ test_midi.js／test_import.js  Node テスト
@@ -493,7 +508,7 @@ v1.0.0 の詳細は Git の履歴と GitHub Releases に残っています。
 ## トラブルシューティング
 
 **SmartScreen にインストーラーをブロックされた？**
-インストーラーは未署名のため、Windows が「PC を保護しました」と表示することがあります。「詳細情報 → 実行」を選ぶか、Release ページの `.sha256` ファイルで照合してから実行してください。実行が制限された環境では、`dist\ChronoBeat.aex` と `dist\ChronoBeat.jsx` を手動でコピーしてください。
+インストーラーは未署名のため、Windows が「PC を保護しました」と表示することがあります。「詳細情報 → 実行」を選ぶか、Release ページの `.sha256` ファイルで照合してから実行してください。実行が制限された環境では win64 ZIP を使います：解凍して `Install.bat` をダブルクリックする（管理者権限が必要）か、`Plug-ins` と `Scripts` フォルダーを AE の `Support Files` に上書きしてください。
 
 **「AE が実行中」「AE が見つからない」と表示される？**
 先に After Effects を完全に終了してください（`aerender` や残った `AfterFX.exe` も含む）。独自の場所にインストールしている場合は `Adobe After Effects 20xx` フォルダーまたは `Support Files` を指定します。

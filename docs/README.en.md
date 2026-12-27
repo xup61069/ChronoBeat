@@ -98,23 +98,37 @@ The installer places two files under the After Effects folder:
 | `ChronoBeat.aex` | `Support Files\Plug-ins\ChronoBeat\ChronoBeat.aex` |
 | `ChronoBeat.jsx` | `Support Files\Scripts\ScriptUI Panels\ChronoBeat.jsx` |
 
-### Option 2: Manual install (win64 ZIP)
+### Option 2: win64 ZIP (no installer needed: run `Install.bat` or copy the folders)
 
-1. Download and extract `ChronoBeat-2.4.2-win64.zip`.
-2. Copy `dist\ChronoBeat.aex` to `Support Files\Plug-ins\ChronoBeat\` (create the folder if needed).
-3. Copy `dist\ChronoBeat.jsx` to `Support Files\Scripts\ScriptUI Panels\`.
-4. Restart After Effects.
+`ChronoBeat-2.4.2-win64.zip` contains only what is needed to install, laid out like After Effects' `Support Files` folder:
+
+```text
+(extracted folder)
+├─ Install.bat                         ← double-click to install
+├─ Plug-ins\ChronoBeat\ChronoBeat.aex
+├─ Scripts\ScriptUI Panels\ChronoBeat.jsx
+├─ README.md
+└─ LICENSE
+```
+
+- **Automatic install**: close After Effects, then double-click `Install.bat` and approve the UAC prompt. The script will:
+  1. verify that `AfterFX.exe` / `aerender.exe` are not running;
+  2. detect every After Effects installation (2026, 2027, …) from the registry and `%ProgramFiles%\Adobe\Adobe After Effects 20*` and install into each; if none is found it asks you to drag in your AE folder (or its `Support Files`);
+  3. check that no other `ChronoBeat.aex` under `Plug-ins` would load a second copy;
+  4. back up existing files to `%USERPROFILE%\ChronoBeat-Backups\<timestamp>-bat\`, remove legacy files (`Scripts\ChronoBeat MIDI.jsx` etc.), copy the new `ChronoBeat.aex` and `ChronoBeat.jsx`, and compare each copy byte for byte.
+  Restart AE when it finishes. You can also target one folder: `Install.bat "D:\Adobe After Effects 2027"` (or its `Support Files`).
+- **Copy the folders by hand**: close AE, then drag or copy the extracted `Plug-ins` and `Scripts` folders into `...\Adobe After Effects 20xx\Support Files\` and choose *Merge / Replace* when Windows asks; or copy the whole extracted folder over a custom AE installation path.
 
 Notes:
 
-- Keep only **one** copy of the plug-in. Any other `ChronoBeat.aex` under `Plug-ins` causes duplicate loading; the installer refuses to continue in that case, so clean up manually if you install by hand.
-- Remove the old v2.1–v2.3 `Scripts\ChronoBeat MIDI.jsx` if present, so the old panel does not show up next to the new one.
-- GitHub's auto-generated source archives **do not contain compiled binaries**; use the Setup or win64 ZIP from Releases.
-- The installer does not install HotFX, demo projects or third-party scripts. The win64 ZIP additionally contains the full source, `presets/`, `demo/`, `previews/`, `tools/` and the optional HotFX module `dist\chronobeat_v2.cpp`.
+- Keep only **one** copy of the plug-in. Any other `ChronoBeat.aex` under `Plug-ins` causes duplicate loading; both `Install.bat` and the installer detect this and stop.
+- Old v2.1–v2.3 used `Scripts\ChronoBeat MIDI.jsx`; `Install.bat` backs it up and removes it automatically. Delete it yourself if you copy the folders by hand.
+- `win64.zip` holds only the files needed to install. GitHub's auto-generated source archives contain **no compiled binaries**. Source, `presets/`, `demo/`, `previews/`, `tools/` and the HotFX module (built as `dist\chronobeat_v2.cpp`) live in the GitHub repository; a full build produces `dist\ChronoBeat.aex`, `dist\ChronoBeat.jsx` and `dist\chronobeat_v2.cpp`.
+- The installer does not install HotFX, demo projects or third-party scripts.
 
 ### Updating and uninstalling
 
-- **Update**: close AE and run the newer Setup; replaced files are backed up under `%USERPROFILE%\ChronoBeat-Backups\`.
+- **Update**: close AE and run the newer Setup (or `Install.bat`, or copy the folders); replaced files are backed up under `%USERPROFILE%\ChronoBeat-Backups\`.
 - **Uninstall**: there is no separate uninstaller; delete the two files above (restore from the backup folder if needed). Existing projects are never modified by the installer.
 
 ---
@@ -425,12 +439,12 @@ build\render_test.exe clock 600 0.5 128 out.bmp :: style pixels time bpm output 
 node tools\test_midi.js                         :: MIDI parsing and timing unit tests
 python tools\package.py --jsx-only              :: merge the four scripts into dist\ChronoBeat.jsx
 node tools\test_import.js "dist\ChronoBeat.jsx" :: import and test the panel in a mock AE host
-python tools\package.py                         :: HotFX module, installer, win64.zip and .sha256 files
+python tools\package.py                         :: HotFX module, installer, simple win64.zip and .sha256 files
 ```
 
 - `build.cmd standalone` needs neither the Adobe SDK nor CUDA; `host-test` needs the SDK headers and the built fatbin; `gpu-test` needs an NVIDIA GPU and the CUDA Toolkit `cuda.lib`.
 - `python tools\package.py --test-installer` builds and tests the installer with dummy payloads in a temp folder.
-- `tools/package.py` zips all Git-tracked files plus `dist/ChronoBeat.aex`, `dist/ChronoBeat.jsx` and `dist/chronobeat_v2.cpp` into `dist/ChronoBeat-<version>-win64.zip`, builds `ChronoBeat-<version>-Setup.exe`, and writes `.sha256` files. The current version constant is `2.4.2`.
+- `tools/package.py` outputs `ChronoBeat-<version>-Setup.exe`, the **simple drop-in package** `ChronoBeat-<version>-win64.zip` and `.sha256` files (current version constant `2.4.2`). The win64 ZIP holds only `Install.bat`, `Plug-ins\ChronoBeat\ChronoBeat.aex`, `Scripts\ScriptUI Panels\ChronoBeat.jsx`, `README.md` and `LICENSE`, mirroring AE's `Support Files` layout so it can be copied over that folder or installed by running `Install.bat`.
 - CI (GitHub Actions `standalone-renderer`): runs `package.py --test-installer`, `test_midi.js`, `package.py --jsx-only`, `test_import.js`, `build.cmd standalone`, `render_test.exe --test`, and smoke-renders Clock, Sound Sync, Hybrid and Timeline / Orbit / Bounce / Pendulum in 7/8.
 
 ---
@@ -464,7 +478,8 @@ ChronoBeat/
 ├─ tools/
 │   ├─ embed_fatbin.js           fatbin → C++ header
 │   ├─ build_hotfx.py            assembles dist/chronobeat_v2.cpp (HotFX module)
-│   ├─ package.py                panel bundle, installer, win64.zip, .sha256
+│   ├─ package.py                panel bundle, installer, simple win64.zip, .sha256
+│   ├─ install.bat               simple installer inside win64.zip (detect AE, back up, copy)
 │   ├─ render_test.cpp / render_tests.h / render_bench.h / render_presets.h
 │   ├─ host_test.cpp / gpu_test.cpp   mock host test, CUDA comparison and timing
 │   ├─ test_midi.js / test_import.js  Node tests
@@ -493,7 +508,7 @@ The full v1.0.0 documentation remains in Git history and GitHub Releases.
 ## Troubleshooting
 
 **SmartScreen blocks the installer?**
-The installer is unsigned, so Windows may show "Windows protected your PC". Choose *More info → Run anyway*, or verify the `.sha256` file on the release page first. On locked-down machines, install manually by copying `dist\ChronoBeat.aex` and `dist\ChronoBeat.jsx`.
+The installer is unsigned, so Windows may show "Windows protected your PC". Choose *More info → Run anyway*, or verify the `.sha256` file on the release page first. On locked-down machines, use the win64 ZIP instead: extract it and double-click `Install.bat` (needs administrator rights), or copy the `Plug-ins` and `Scripts` folders over the AE `Support Files` folder.
 
 **The installer says AE is running, or cannot find AE?**
 Close After Effects completely first (including `aerender` or leftover `AfterFX.exe` processes). For custom locations choose the `Adobe After Effects 20xx` folder or its `Support Files`.

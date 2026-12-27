@@ -98,23 +98,37 @@ ChronoBeat 由兩部分組成，共用同一份節拍時間表：
 | `ChronoBeat.aex` | `Support Files\Plug-ins\ChronoBeat\ChronoBeat.aex` |
 | `ChronoBeat.jsx` | `Support Files\Scripts\ScriptUI Panels\ChronoBeat.jsx` |
 
-### 方法二：手動安裝（win64.zip）
+### 方法二：win64.zip（免安裝程式：執行 `Install.bat` 或直接覆蓋資料夾）
 
-1. 下載 `ChronoBeat-2.4.2-win64.zip` 並解壓縮。
-2. 把 `dist\ChronoBeat.aex` 複製到 `Support Files\Plug-ins\ChronoBeat\`（沒有資料夾就自行建立）。
-3. 把 `dist\ChronoBeat.jsx` 複製到 `Support Files\Scripts\ScriptUI Panels\`。
-4. 重新啟動 After Effects。
+`ChronoBeat-2.4.2-win64.zip` 只含安裝所需檔案，解壓縮後的目錄結構與 After Effects 的 `Support Files` 相同：
+
+```text
+（解壓縮後的資料夾）
+├─ Install.bat                         ← 雙擊自動安裝
+├─ Plug-ins\ChronoBeat\ChronoBeat.aex
+├─ Scripts\ScriptUI Panels\ChronoBeat.jsx
+├─ README.md
+└─ LICENSE
+```
+
+- **自動安裝**：關閉 After Effects 後雙擊 `Install.bat`，按 UAC「是」允許系統管理員權限。批次檔會：
+  1. 確認 `AfterFX.exe`／`aerender.exe` 沒有在執行；
+  2. 從登錄檔與 `%ProgramFiles%\Adobe\Adobe After Effects 20*` 找出所有 AE 安裝（2026／2027 等）並逐一安裝；找不到時會請你把 AE 資料夾（或 `Support Files`）拖進視窗；
+  3. 先檢查 `Plug-ins` 底下沒有其他會重複載入的 `ChronoBeat.aex`；
+  4. 把舊檔備份到 `%USERPROFILE%\ChronoBeat-Backups\<時間戳>-bat\`，移除舊版殘留檔名（`Scripts\ChronoBeat MIDI.jsx` 等），再複製新的 `ChronoBeat.aex` 與 `ChronoBeat.jsx` 並逐一比對內容。
+  完成後重新啟動 AE 即可。也可以指定單一資料夾：`Install.bat "D:\Adobe After Effects 2027"`（或它的 `Support Files`）。
+- **直接覆蓋資料夾**：先關閉 AE，把解壓縮出來的 `Plug-ins` 與 `Scripts` 兩個資料夾拖進（或複製貼上到）`...\Adobe After Effects 20xx\Support Files\`，Windows 詢問時選「合併／覆蓋」；或把整個資料夾內容覆蓋到自訂的 AE 安裝路徑。
 
 注意事項：
 
-- 請只保留**一份**同名外掛；`Plug-ins` 底下其他位置若有舊的 `ChronoBeat.aex` 會造成重複載入，安裝程式會阻擋這種情況，手動安裝時請自行清理。
-- 舊版（v2.1–v2.3）曾使用 `Scripts\ChronoBeat MIDI.jsx`，請一併移除，避免舊面板同時出現。
-- GitHub 自動產生的 Source code 壓縮檔**不含編譯成品**；要直接使用請下載 Release 的 Setup 或 win64.zip。
-- 安裝程式不會安裝 HotFX、範例專案或第三方腳本；`win64.zip` 另外包含完整原始碼、`presets/`、`demo/`、`previews/`、`tools/`，以及可選的 HotFX 模組 `dist\chronobeat_v2.cpp`。
+- 請只保留**一份**同名外掛；`Plug-ins` 底下其他位置若有舊的 `ChronoBeat.aex` 會造成重複載入，`Install.bat` 與安裝程式都會偵測並停止。
+- 舊版（v2.1–v2.3）曾使用 `Scripts\ChronoBeat MIDI.jsx`，`Install.bat` 會備份後自動移除；手動覆蓋時請自行刪除。
+- `win64.zip` 只含安裝所需檔案；GitHub 自動產生的 Source code 壓縮檔**不含編譯成品**。原始碼、`presets/`、`demo/`、`previews/`、`tools/` 與 HotFX 模組（建置後的 `dist\chronobeat_v2.cpp`）都在 GitHub 專案裡，完整建置才會產生 `dist\ChronoBeat.aex`、`dist\ChronoBeat.jsx` 與 `dist\chronobeat_v2.cpp`。
+- 安裝程式不會安裝 HotFX、範例專案或第三方腳本。
 
 ### 更新與解除安裝
 
-- **更新**：關閉 AE 後執行新版 Setup 即可，舊檔會自動備份到 `%USERPROFILE%\ChronoBeat-Backups\`。
+- **更新**：關閉 AE 後執行新版 Setup（或 `Install.bat`、或直接覆蓋資料夾）即可，舊檔會自動備份到 `%USERPROFILE%\ChronoBeat-Backups\`。
 - **解除安裝**：沒有獨立的反安裝程式；刪除上述兩個檔案（必要時從備份資料夾還原舊檔）即可。既有專案中的 ChronoBeat 效果與圖層不會被安裝程式修改。
 
 ---
@@ -433,7 +447,7 @@ python tools\package.py                            :: 建置 HotFX 模組、安�
 
 - 只跑 `build.cmd standalone` 不需要 Adobe SDK 或 CUDA；`host-test` 需要 SDK 標頭與已建置的 fatbin；`gpu-test` 需要 NVIDIA GPU 與 CUDA Toolkit 的 `cuda.lib`。
 - `python tools\package.py --test-installer` 會在暫存資料夾用假負載測試安裝程式的資源與流程。
-- `tools/package.py` 會把 Git 追蹤的檔案加上 `dist/ChronoBeat.aex`、`dist/ChronoBeat.jsx`、`dist/chronobeat_v2.cpp` 打包成 `dist/ChronoBeat-<版本>-win64.zip`，並輸出 `ChronoBeat-<版本>-Setup.exe` 與 `.sha256` 檔；目前版本常數為 `2.4.2`。
+- `tools/package.py` 會輸出 `ChronoBeat-<版本>-Setup.exe`、**簡易安裝包** `ChronoBeat-<版本>-win64.zip` 與 `.sha256` 檔（目前版本常數為 `2.4.2`）。win64.zip 只含 `Install.bat`、`Plug-ins\ChronoBeat\ChronoBeat.aex`、`Scripts\ScriptUI Panels\ChronoBeat.jsx`、`README.md` 與 `LICENSE`，目錄結構與 AE 的 `Support Files` 相同，解壓縮後可直接覆蓋資料夾或執行 `Install.bat`。
 - CI（GitHub Actions `standalone-renderer`）：執行 `package.py --test-installer`、`test_midi.js`、`package.py --jsx-only`、`test_import.js`、`build.cmd standalone`、`render_test.exe --test`，並煙霧渲染時鐘、Sound Sync、Hybrid 與 7/8 拍的時間軸／軌道／彈跳／鐘擺。
 
 ---
@@ -467,7 +481,8 @@ ChronoBeat/
 ├─ tools/
 │   ├─ embed_fatbin.js           fatbin → C++ 標頭
 │   ├─ build_hotfx.py            組成 dist/chronobeat_v2.cpp（HotFX 模組）
-│   ├─ package.py                面板合併、安裝程式、win64.zip、.sha256
+│   ├─ package.py                面板合併、安裝程式、簡易 win64.zip、.sha256
+│   ├─ install.bat               win64.zip 內的簡易安裝批次檔（自動偵測 AE、備份、複製）
 │   ├─ render_test.cpp／render_tests.h／render_bench.h／render_presets.h
 │   ├─ host_test.cpp／gpu_test.cpp   主機模擬測試、CUDA 對比與計時
 │   ├─ test_midi.js／test_import.js  Node 測試
@@ -496,7 +511,7 @@ ChronoBeat/
 ## 疑難排解
 
 **安裝程式被 SmartScreen 阻擋？**
-安裝程式未簽章，Windows 可能顯示「已保護您的電腦」。請點「其他資訊 → 仍要執行」，或先核對 Release 頁的 `.sha256` 檔。若公司電腦限制執行，可改用手動安裝（複製 `dist\ChronoBeat.aex` 與 `dist\ChronoBeat.jsx`）。
+安裝程式未簽章，Windows 可能顯示「已保護您的電腦」。請點「其他資訊 → 仍要執行」，或先核對 Release 頁的 `.sha256` 檔。若公司電腦限制執行，可改用 win64.zip：解壓縮後雙擊 `Install.bat`（需要系統管理員權限），或直接把 `Plug-ins`、`Scripts` 資料夾覆蓋到 AE 的 `Support Files`。
 
 **安裝時說 AE 正在執行／找不到 AE？**
 安裝程式要求先完全關閉 After Effects（含 `aerender` 或背景殘留的 `AfterFX.exe`）。若使用自訂安裝目錄，請選擇 `Adobe After Effects 20xx` 資料夾或其 `Support Files`。

@@ -1,4 +1,10 @@
-"""Bundle the panel, then build and test the Windows installer and manual ZIP."""
+"""Bundle the panel, then build and test the Windows installer and the simple drop-in ZIP.
+
+The win64 ZIP only holds what is needed to install without the installer:
+Install.bat, Plug-ins/ChronoBeat/ChronoBeat.aex, Scripts/ScriptUI Panels/ChronoBeat.jsx,
+README.md and LICENSE. The layout mirrors After Effects' Support Files folder, so it can
+either be copied over that folder by hand or installed by running Install.bat.
+"""
 from pathlib import Path
 import argparse
 import hashlib
@@ -75,20 +81,31 @@ if args.jsx_only:
 
 subprocess.run([sys.executable, "tools/build_hotfx.py"], cwd=root, check=True)
 checksum(installer(out, out / "ChronoBeat.aex", jsx))
-git_files = subprocess.check_output(
-    ["git", "ls-files", "-z", "--cached"], cwd=root
-).decode("utf-8")
-files = [root / f for f in git_files.split("\0") if f and (root / f).exists()]
-files += [jsx, out / "ChronoBeat.aex", out / "chronobeat_v2.cpp"]
+
+# Simple drop-in package: mirrors After Effects' Support Files layout, plus Install.bat.
+# Normalize Install.bat to CRLF ASCII here so the ZIP works even if Git stored it with LF.
+bat = (root / "tools/install.bat").read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+if any(byte > 127 for byte in bat):
+    raise ValueError("tools/install.bat must stay ASCII for cmd.exe")
+bundle = [
+    ("Install.bat", bat),
+    ("Plug-ins/ChronoBeat/ChronoBeat.aex", (out / "ChronoBeat.aex").read_bytes()),
+    ("Scripts/ScriptUI Panels/ChronoBeat.jsx", jsx.read_bytes()),
+    ("README.md", (root / "README.md").read_bytes()),
+    ("LICENSE", (root / "LICENSE").read_bytes()),
+]
+for arcname, data in bundle:
+    if not data:
+        raise ValueError(f"Empty file: {arcname}")
 archive = out / f"ChronoBeat-{VERSION}-win64.zip"
 with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
-    for file in files:
-        z.write(file, file.relative_to(root))
+    for arcname, data in bundle:
+        z.writestr(arcname, data)
 with zipfile.ZipFile(archive) as z:
-    if z.testzip() is not None or len(z.namelist()) != len(files):
+    if z.testzip() is not None or z.namelist() != [arc for arc, _ in bundle]:
         raise RuntimeError("Archive verification failed")
-    for file in files:
-        if z.read(file.relative_to(root).as_posix()) != file.read_bytes():
-            raise RuntimeError(f"Mismatch in {file}")
-print(len(files), "files verified")
+    for arcname, data in bundle:
+        if z.read(arcname) != data:
+            raise RuntimeError(f"Mismatch in {arcname}")
+print(len(bundle), "files verified")
 checksum(archive)
