@@ -12,6 +12,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Validate MIDI parsing and run the bundled AE importer in a mock host
+        shell: cmd
+        run: |
+          node tools/test_midi.js || exit /b 1
+          python tools/package.py --jsx-only || exit /b 1
+          node tools/test_import.js "dist/ChronoBeat MIDI.jsx" || exit /b 1
+
       - name: Build standalone CPU renderer
         shell: cmd
         run: build.cmd standalone

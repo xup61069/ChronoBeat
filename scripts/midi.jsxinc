@@ -1,0 +1,186 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Standard MIDI File format 0/1. Input is the string read with File.encoding = "BINARY".
+// ES3 only so the same parser runs in ExtendScript and in the standalone tests.
+var ChronoMidi = (function () {
+    function parse(data) {
+        var pos = 0, limit = typeof data === "string" ? data.length : 0;
+        var changes = [{tick: 0, order: 0}], notes = [], lastTick = 0;
+
+        function fail(message) {
+            throw new Error("MIDI 第 " + (pos + 1) + " 位元組：" + message);
+        }
+        function need(n) {
+            if (n > limit - pos) fail("檔案或音軌不完整。");
+        }
+        function readByte() {
+            need(1);
+            var b = data.charCodeAt(pos++);
+            if (b > 255) fail("請以二進位模式讀取檔案。");
+            return b;
+        }
+        function seven() {
+            var b = readByte();
+            if (b > 127) fail("事件資料超過 7 位元。");
+            return b;
+        }
+        function uint(size) {
+            var n = 0;
+            while (size-- > 0) n = n * 256 + readByte();
+            return n;
+        }
+        function variable() {
+            var n = 0, b, i;
+            for (i = 0; i < 4; i++) {
+                b = readByte();
+                n = n * 128 + (b & 127);
+                if (b < 128) return n;
+            }
+            fail("變長數值超過四個位元組。");
+        }
+        function chunk() {
+            need(8);
+            var tag = data.substring(pos, pos + 4);
+            pos += 4;
+            var size = uint(4);
+            need(size);
+            return {tag: tag, end: pos + size};
+        }
+
+        function addChange(value) {
+            // The first entry is the synthetic default at tick zero.
+            if (changes.length > 100000) fail("速度及拍號事件超過 100000 筆，請先簡化速度曲線。");
+            changes.push(value);
+        }
+        function track(number) {
+            var tick = 0, running = 0, status, kind, a, b, length, meta, tempo, num, exponent;
+            while (pos < limit) {
+                tick += variable();
+                status = readByte();
+                if (status < 128) {
+                    if (!running) fail("音軌缺少 MIDI 狀態碼。");
+                    status = running;
+                    pos--;
+                }
+                running = status < 240 ? status : 0;
+                if (status === 0xff) {
+                    meta = seven();
+                    length = variable();
+                    need(length);
+                    if (meta === 0x2f) {
+                        if (length || pos !== limit) fail("音軌結尾格式不正確。");
+                        lastTick = Math.max(lastTick, tick);
+                        return;
+                    }
+                    if (meta === 0x51) {
+                        if (length < 3) fail("速度事件不完整。");
+                        tempo = uint(3);
+                        if (tempo < 60000) fail("速度無效或超過 1000 BPM。");
+                        addChange({tick: tick, order: pos, tempo: tempo});
+                        length -= 3;
+                    } else if (meta === 0x58) {
+                        if (length < 4) fail("拍號事件不完整。");
+                        num = readByte();
+                        exponent = readByte();
+                        readByte(); // MIDI metronome clocks do not define the beat denominator.
+                        if (readByte() !== 8) fail("不支援自訂四分音符長度，請以每四分音符含 8 個三十二分音符匯出。");
+                        if (!num || num > 32 || exponent > 6) fail("支援的拍號分子為 1 到 32，分母為 1、2、4、8、16、32 或 64。");
+                        addChange({tick: tick, order: pos, numerator: num, denominator: 1 << exponent});
+                        length -= 4;
+                    }
+                    pos += length;
+                } else if (status === 0xf0 || status === 0xf7) {
+                    length = variable();
+                    need(length);
+                    pos += length;
+                } else if (status < 240) {
+                    kind = status >> 4;
+                    a = seven();
+                    if (kind !== 12 && kind !== 13) {
+                        b = seven();
+                        if (kind === 9 && b !== 0) {
+                            if (notes.length >= 500000) fail("音符超過 500000 筆，請分段匯出。");
+                            notes.push({tick: tick, order: pos, note: a, channel: (status & 15) + 1,
+                                        velocity: b, track: number});
+                        }
+                    }
+                } else fail("音軌包含不支援的系統事件。");
+            }
+            fail("缺少音軌結尾事件。");
+        }
+
+        var header = chunk();
+        if (header.tag !== "MThd" || header.end < 14) fail("請選擇標準 MIDI 檔案。");
+        var format = uint(2), count = uint(2), ppq = uint(2);
+        if (format > 1) fail("只支援 MIDI 格式 0 與 1。請將獨立序列匯出為同一首曲子。");
+        if (!count || (format === 0 && count !== 1)) fail("音軌數量不正確。");
+        if (!ppq || ppq >= 32768) fail("需要 PPQ 時基，請勿使用 SMPTE 時碼。");
+        pos = header.end;
+        var n = 0, block;
+        while (pos < data.length) {
+            block = chunk();
+            if (block.tag === "MTrk") {
+                if (++n > count) fail("音軌數量超出檔頭記錄。");
+                limit = block.end;
+                track(n);
+                limit = data.length;
+            }
+            pos = block.end;
+        }
+        if (n !== count) fail("檔頭指定的音軌不完整。");
+
+        // A format 1 track can precede or follow the conductor track. Sort by
+        // absolute tick, then file offset (ES3 sorting need not be stable).
+        function byTick(a, b) {
+            return a.tick - b.tick || a.order - b.order;
+        }
+        changes.push({tick: lastTick, order: data.length});
+        changes.sort(byTick);
+        notes.sort(byTick);
+
+        // Each span uses the previous tempo. Keep metrical position in integer
+        // units of 1/(4*PPQ) notated beats, so even a long tempo ramp cannot
+        // round the last beat into the preceding bar.
+        var units = 4 * ppq, total = 0, local = 0, bar = 0;
+        var num = 4, den = 4, tempo = 500000, time = 0, prev = 0;
+        var segments = [], i = 0, j = 0, tick, event, nextNum, nextDen, step, note;
+        while (i < changes.length) {
+            tick = changes[i].tick;
+            while (j < notes.length && notes[j].tick <= tick) {
+                note = notes[j];
+                notes[j++] = {
+                    seconds: (time + (note.tick - prev) * tempo) / (ppq * 1000000),
+                    note: note.note, channel: note.channel, velocity: note.velocity, track: note.track
+                };
+            }
+            time += (tick - prev) * tempo;
+            step = (tick - prev) * den;
+            total += step;
+            local += step;
+            bar += Math.floor(local / (units * num));
+            local %= units * num;
+            nextNum = num;
+            nextDen = den;
+            while (i < changes.length && changes[i].tick === tick) {
+                event = changes[i++];
+                if (event.tempo) tempo = event.tempo;
+                if (event.numerator) {
+                    nextNum = event.numerator;
+                    nextDen = event.denominator;
+                }
+            }
+            if (nextNum !== num || nextDen !== den) {
+                if (local) bar++;
+                local = 0;
+                num = nextNum;
+                den = nextDen;
+            }
+            segments.push({seconds: time / (ppq * 1000000), bpm: 60000000 / tempo,
+                           numerator: num, denominator: den, beat: local / units,
+                           bar: bar, total: total / units});
+            prev = tick;
+        }
+        return {format: format, ppq: ppq, duration: segments[segments.length - 1].seconds,
+                segments: segments, notes: notes};
+    }
+    return {parse: parse};
+}());

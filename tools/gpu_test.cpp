@@ -130,6 +130,24 @@ int main()
         ok &= exercise(kernel, makeMozuya(), "Mozuya", w, h, tiled);
         ok &= exercise(kernel, makeHybrid(), "Hybrid", w, h, tiled);
     }
+    // Exercise the odd angular seam and the densest supported subdivision
+    // grid on cropped output, including both clock and quadrant readouts.
+    auto odd = makeClock();
+    odd.denominator = 8;
+    odd.beatsPerMeasure = 7;
+    odd.subSteps = 3;
+    odd.barOffset = 1;
+    odd.totalOffset = 4;
+    ok &= exercise(kernel, odd, "7/8", 523, 321, true);
+    odd.showClockText = 0;
+    odd.showQuadText = odd.showQuad = 1;
+    odd.denominator = 16;
+    odd.beatsPerMeasure = 11;
+    ok &= exercise(kernel, odd, "11/16", 523, 321, true);
+    odd.denominator = 64;
+    odd.beatsPerMeasure = 32;
+    odd.subSteps = 12;
+    ok &= exercise(kernel, odd, "32/64", 523, 321, true);
     CUDA_CALL(cuModuleUnload(module));
     CUDA_CALL(cuCtxSetCurrent(nullptr));
     CUDA_CALL(cuDevicePrimaryCtxRelease(device));

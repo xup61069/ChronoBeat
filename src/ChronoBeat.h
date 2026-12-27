@@ -11,7 +11,7 @@
 #define CHRONO_SUPPORT_URL   "https://github.com/xup61069/ChronoBeat"
 
 #define CHRONO_MAJOR_VERSION 2
-#define CHRONO_MINOR_VERSION 0
+#define CHRONO_MINOR_VERSION 1
 #define CHRONO_BUG_VERSION   0
 #define CHRONO_STAGE_VERSION PF_Stage_RELEASE
 #define CHRONO_BUILD_VERSION 1
@@ -95,7 +95,14 @@ enum ChronoParamID
 
     P_REVERSE,              // 61
     P_SWING,                // 62
-    P_NUM_PARAMS            // 63
+    P_DENOMINATOR,          // 63
+    P_TOP_MIDI,             // 64
+    P_MIDI_ENABLE,          // 65
+    P_MIDI_TOTAL,           // 66
+    P_MIDI_ORIGIN,          // 67
+    P_MIDI_BAR,             // 68
+    P_END_MIDI,             // 69
+    P_NUM_PARAMS            // 70
 };
 
 // Parameter defaults (kept in one place so the preset script and the plug-in agree).

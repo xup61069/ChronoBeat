@@ -139,15 +139,116 @@ static bool artwork()
     return true;
 }
 
+static bool reads(const chrono::Run &run, const char *expected)
+{
+    if (size_t(run.count) != strlen(expected)) return false;
+    for (int i = 0; i < run.count; ++i)
+        if ("0123456789./beatpm-"[run.ids[i]] != expected[i]) return false;
+    return true;
+}
+
+static bool meters()
+{
+    auto p = makeClock();
+    p.layerW = p.layerH = 251;
+    p.scale = 250.f / 251;
+    p.centerX = p.centerY = .5f;
+    p.pixelToLayer = 1;
+    p.beatLevel = 8; // must not multiply an already converted notated position
+    p.swing = .75f;
+    p.subSteps = 3;
+    p.beatDecimals = 0;
+    for (int d = 1; d <= 64; d *= 2) {
+        p.denominator = d;
+        for (int n = 1; n <= 32; ++n) {
+            p.beatsPerMeasure = float(n);
+            char meter[16], last[16];
+            std::snprintf(meter, sizeof meter, "%d/%d", n, d);
+            std::snprintf(last, sizeof last, "%d", n - 1);
+            p.beatPos = n - .000001;
+            const auto before = chrono::prepare(p);
+            CHECK(reads(before.runs[0], last));
+            CHECK(reads(before.runs[1], meter));
+            CHECK(before.runs[0].right < before.runs[1].left);
+            CHECK(before.lines == 3 * n);
+            for (int i = -n; i <= n; ++i) {
+                p.beatPos = i;
+                const auto on = chrono::prepare(p);
+                CHECK(on.downbeat == (i % n == 0));
+                CHECK(on.pulse == 1 && on.phase == 0);
+                CHECK(on.hand.x == 0 && on.hand.y == -1);
+                p.beatPos = i + .75;
+                const auto off = chrono::prepare(p);
+                CHECK(off.phase == .5f && off.hand.y == 1);
+                double expected = (((i + n) % n) + .5) / n;
+                CHECK(std::fabs(off.progress - expected) < 1.e-6);
+                CHECK(std::fabs(off.small.x - std::sin(expected * 6.28318530718)) < 1.e-6);
+                CHECK(std::fabs(off.small.y + std::cos(expected * 6.28318530718)) < 1.e-6);
+                CHECK(off.small.x == off.dial.x && off.small.y == off.dial.y);
+            }
+        }
+    }
+    p.denominator = 8;
+    p.beatsPerMeasure = 6;
+    p.beatPos = 5.999999999999999;
+    CHECK(chrono::prepare(p).progress == 0);
+    p.beatPos = -6.0000000005;
+    CHECK(chrono::prepare(p).progress == 0);
+    p.beatPos = 6.0000000005;
+    CHECK(chrono::prepare(p).phase == 0);
+    p.beatPos = 5.999999998;
+    CHECK(!chrono::prepare(p).downbeat);
+
+    // Two previous 3/4 bars, then one complete 7/8 bar. The new bar's
+    // first beat is beat 14 and bar 4 in the one-based dial display.
+    p.beatsPerMeasure = 7;
+    p.denominator = 8;
+    p.totalOffset = 5.999999999999999;
+    p.barOffset = 2;
+    p.beatPos = 7;
+    p.showQuadText = 1;
+    p.showClockText = 0;
+    const auto change = chrono::prepare(p);
+    CHECK(change.downbeat && change.progress == 0);
+    CHECK(reads(change.runs[1], "1") && reads(change.runs[2], "4") && reads(change.runs[4], "14"));
+    p.beatPos = -.000001;
+    p.showQuadText = 0;
+    p.showClockText = 1;
+    p.beatDecimals = 4;
+    CHECK(reads(chrono::prepare(p).runs[0], "6.9999"));
+
+    // No phantom cardinal rays or ticks, including both sides of the
+    // south-facing angle seam, when 7 beats share 21 subdivisions.
+    p.backdropMode = p.showClockText = p.showTrail = p.showPulse = p.showHands = 0;
+    const auto ticks = chrono::prepare(p);
+    CHECK(chrono::shadePixel(ticks, 125, 45, {}).a == 0);
+    CHECK(chrono::shadePixel(ticks, 125, 25, {}).a > .99f);
+    CHECK(chrono::shadePixel(ticks, 225, 125, {}).a == 0);
+    CHECK(chrono::shadePixel(ticks, 125, 225, {}).a == 0);
+    for (int x = 0; x <= 25; ++x) {
+        const auto a = chrono::shadePixel(ticks, 125.f + x, 223, {});
+        const auto b = chrono::shadePixel(ticks, 125.f - x, 223, {});
+        CHECK(near(a,b));
+    }
+    p.showTicks = 0;
+    p.showQuad = 1;
+    p.quadWedgeOpacity = p.quadHandWidth = p.quadLineWidth = 0;
+    const auto dial = chrono::prepare(p);
+    CHECK(chrono::shadePixel(dial, 125, 82, {}).a > .9f);
+    CHECK(chrono::shadePixel(dial, 168, 125, {}).a == 0);
+    return tiles(p, 2, 2);
+}
+
 static bool run()
 {
     CHECK(composition());
     CHECK(timing());
     CHECK(artwork());
+    CHECK(meters());
     CHECK(tiles(makeClock(), 1, 1));
     CHECK(tiles(makeMozuya(), 2, 2));
     CHECK(tiles(makeHybrid(), 2, 3));
-    std::puts("PASS: HDR, alpha, timing, swing, reverse, tiles and downsampling");
+    std::puts("PASS: HDR, alpha, timing, swing, reverse, 224 meters, bar changes, tiles and downsampling");
     return true;
 }
 #undef CHECK

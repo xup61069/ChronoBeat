@@ -253,7 +253,7 @@ struct Frame {
     RenderParams p;
     float invScale, px, radius, phase, progress, pulse;
     Vector hand, small, dial, start;
-    int downbeat, quadrant, steps, lines, runCount;
+    int downbeat, quadrant, steps, beats, lines, runCount;
     Run runs[12];
 };
 static_assert(sizeof(Frame) < 3900, "Keep CUDA arguments below 4 KB");
@@ -311,6 +311,25 @@ inline void number(Frame &f, double value, int decimals, float x, float y, float
     layout(f, text + i, x, y, h, stroke, width, centered);
 }
 
+// The numerator and denominator each fit in two digits (32/64 maximum).
+inline void signature(Frame &f, int numerator, int denominator) {
+    char text[6] = {};
+    int i = 0;
+    if (numerator >= 10)
+        text[i++] = char('0' + numerator / 10);
+    text[i++] = char('0' + numerator % 10);
+    text[i++] = '/';
+    if (denominator >= 10)
+        text[i++] = char('0' + denominator / 10);
+    text[i] = char('0' + denominator % 10);
+    layout(f, text, 42, -27, 18, 2.4f, 39, true);
+}
+
+inline double snapBeat(double value) {
+    double nearest = floor(value + .5);
+    return fabs(value - nearest) <= 1.e-9 ? nearest : value;
+}
+
 inline Frame prepare(const RenderParams &input) {
     Frame f = {};
     f.p = input;
@@ -321,25 +340,34 @@ inline Frame prepare(const RenderParams &input) {
         p.pixelToLayerY = p.pixelToLayer;
     f.invScale = 250 / fmaxf(.001f, p.scale * fminf(p.layerW, p.layerH));
     f.px = fmaxf(p.pixelToLayer, p.pixelToLayerY) * f.invScale;
-    const double bar = floor(clampf(p.beatsPerMeasure, 1, 16) + .5);
+    const bool metered = p.denominator > 0;
+    const double bar = floor(clampf(p.beatsPerMeasure, 1, 32) + .5);
+    // Integrated tempo and interpolated positions can land a few ulps below
+    // a whole beat. Snap before splitting bars and applying the swing warp.
+    p.beatPos = snapBeat(p.beatPos);
     const double beat = floor(p.beatPos), t = p.beatPos - beat;
     const double swing = clampf(p.swing, .5f, .75f);
     // Piecewise linear warp keeps every downbeat locked to the host.
     double phase = t < swing ? .5 * t / swing : .5 + .5 * (t - swing) / (1 - swing);
-    double index = beat - bar * floor(beat / bar);
+    double bars = floor(beat / bar);
+    double index = beat - bar * bars;
     double progress = (index + phase) / bar;
-    double count = (beat + phase) * p.beatLevel * .25;
+    // The host converted quarter notes to denominator units already. Applying
+    // Beat Level again would double the short-hand speed in e.g. 6/8.
+    double count = metered ? index + phase : (beat + phase) * p.beatLevel * .25;
+    double total = metered ? floor(snapBeat(p.totalOffset) + beat) : beat;
     f.phase = (float)phase;
     f.progress = (float)progress;
     f.quadrant = (int)(progress * 4) % 4;
     f.start = direction(f.quadrant * .25);
     f.hand = direction(phase);
-    f.small = direction(count / bar);
     f.dial = direction(progress);
+    f.small = metered ? f.dial : direction(count / bar);
     f.pulse = fmaxf(p.ringBaseOpacity, powf(1 - f.phase, p.pulseFadePower));
     f.downbeat = index == 0;
     f.steps = (int)floorf(clampf(p.subSteps, 1, 12) + .5f);
-    f.lines = f.steps * (int)bar;
+    f.beats = (int)bar;
+    f.lines = f.steps * f.beats;
     float r = 0;
     if (p.backdropMode == 1)
         r = p.backdropRadius;
@@ -353,23 +381,35 @@ inline Frame prepare(const RenderParams &input) {
         r = fmaxf(r, p.quadRadius + p.quadHandWidth + 3);
     // In Hybrid keep a single, readable set of numbers.
     if (p.showClockText) {
-        number(f, count - bar * floor(count / bar), (int)clampf((float)p.beatDecimals, 0, 4),
-               p.showLabels ? 30.f : 0.f, -37, 32, 4.2f, p.showLabels ? 93.f : 115.f, !p.showLabels);
+        int decimals = (int)clampf((float)p.beatDecimals, 0, 4);
+        double reading = metered ? count : count - bar * floor(count / bar);
+        // A beat number is an elapsed count. Rounding to the nearest number
+        // would announce the next beat early, including an impossible n in [0,n).
+        double unit = 1;
+        for (int j = 0; j < decimals; ++j)
+            unit *= 10;
+        reading = fmin(floor(reading * unit), bar * unit - 1) / unit;
+        number(f, reading, decimals, p.showLabels ? (metered ? 17.f : 30.f) : 0.f,
+               -37, 32, 4.2f, p.showLabels ? (metered ? 80.f : 93.f) : 115.f, !p.showLabels);
         if (p.showLabels) {
-            layout(f, "/", 44, -27, 19, 2.5f, 11);
-            number(f, bar, 0, 61, -27, 19, 2.5f, 19);
+            if (metered) {
+                signature(f, f.beats, p.denominator);
+            } else {
+                layout(f, "/", 44, -27, 19, 2.5f, 11);
+                number(f, bar, 0, 61, -27, 19, 2.5f, 19);
+            }
             layout(f, "beat", -8, 6, 13, 1.55f, 39);
             layout(f, "bpm", 48, 6, 13, 1.55f, 39);
         }
-        number(f, floor(count), 0, -8, 26, 20, 2.45f, 44);
+        number(f, metered ? total : floor(count), 0, -8, 26, 20, 2.45f, 44);
         number(f, p.bpmNow, 0, 48, 26, 20, 2.45f, 42);
     } else if (p.showQuadText) {
         // Keep the current beat inside the hub. Other counters share two rows.
         number(f, progress * 100, 0, 0, -68, 14, 2.1f, 39, true);
         number(f, index + 1, 0, 0, -15, 30, 4, 36, true);
-        number(f, floor(beat / bar) + 1, 0, -7, 54, 14, 2, 36);
+        number(f, bars + (metered ? p.barOffset : 0) + 1, 0, -7, 54, 14, 2, 36);
         layout(f, "/", 4, 54, 14, 2, 8);
-        number(f, beat + 1, 0, 0, 54, 14, 2, 36);
+        number(f, total + 1, 0, 0, 54, 14, 2, 36);
         // Centre the whole pair, including the slash, as the counts grow.
         Run &last = f.runs[f.runCount - 1];
         float width = last.right - last.left;
@@ -422,6 +462,18 @@ CHRONO_HD float lettering(const Frame &f, float x, float y) {
 CHRONO_HD float side(Vector v, float x, float y) { return v.x * y - v.y * x; }
 CHRONO_HD float along(Vector v, float x, float y) { return v.x * x + v.y * y; }
 
+// Signed distance to the nearest radial tick in units of tick spacing.
+// The difference is periodic even across atan2's +/- pi seam on odd meters.
+CHRONO_HD float tickDelta(float position) {
+    return position - floorf(position + .5f);
+}
+
+CHRONO_HD float tickCoverage(float d, float delta, int lines, float start, float end, float halfWidth,
+                             float px) {
+    float da = delta * (6.28318530718f / lines);
+    return capsuleCov(d * cosf(da), d * sinf(da), start, 0, end, 0, halfWidth, px);
+}
+
 CHRONO_HD RGBA shadePixel(const Frame &f, float bx, float by, RGBA src) {
     const RenderParams &p = f.p;
     RGBA g = {};
@@ -456,17 +508,20 @@ CHRONO_HD RGBA shadePixel(const Frame &f, float bx, float by, RGBA src) {
             }
         }
         if (p.showTicks) {
-            if (minor < 1.2f + px && (!f.runCount || d > (p.showClockText ? 52 : 80)))
+            if (f.beats == 4 && minor < 1.2f + px && (!f.runCount || d > (p.showClockText ? 52 : 80)))
                 paint(g, p.contrastColor, .95f * capsuleCov(major, minor, 0, 0, p.ringOuter + 3, 0, 1.2f, px));
-            // Only the closest radial tick can contribute at normal spacing.
+            // Evaluate primary ticks independently where subdivisions are dense.
+            // A nearby short tick must never cut off a longer beat marker.
             if (d > p.ringOuter - 12.5f - px && d < p.ringOuter + 6 + px) {
-                float pos = atan2f(x, -y) * (f.lines / 6.28318530718f);
-                int tick = (int)floorf(pos + .5f);
-                bool primary = tick % f.steps == 0;
-                float da = (pos - tick) * (6.28318530718f / f.lines);
-                float a = capsuleCov(d * cosf(da), d * sinf(da), p.ringOuter - (primary ? 11 : 7), 0,
-                                     p.ringOuter + 4.5f, 0, primary ? 1.45f : .9f, px);
-                paint(g, p.contrastColor, a * (primary ? 1 : .85f));
+                float pos = atan2f(x, -y) * (f.beats / 6.28318530718f);
+                float offset = tickDelta(pos);
+                float a = tickCoverage(d, offset, f.beats, p.ringOuter - 11, p.ringOuter + 4.5f, 1.45f, px);
+                if (f.steps > 1 && fabsf(offset) * f.steps > .5f && d > p.ringOuter - 8 - px) {
+                    float sub = tickDelta(offset * f.steps);
+                    a = fmaxf(a, .85f * tickCoverage(d, sub, f.lines, p.ringOuter - 7, p.ringOuter + 4.5f,
+                                                     .9f, px));
+                }
+                paint(g, p.contrastColor, a);
             }
         }
         if (p.showHands) {
@@ -496,11 +551,18 @@ CHRONO_HD RGBA shadePixel(const Frame &f, float bx, float by, RGBA src) {
             if (p.quadLineWidth > 0)
                 paint(g, p.textColor, .92f * bandCov(d, radius - p.quadLineWidth, radius, px, px));
             if (d > radius - p.quadTickLen - 2 - px) {
-                paint(g, p.textColor,
-                      .95f * capsuleCov(major, minor, radius - p.quadTickLen, 0, radius, 0, 1.7f, px));
-                paint(g, p.textColor,
-                      .6f * capsuleCov((ax + ay) * .70710678f, (ax - ay) * .70710678f,
-                                       radius - .92f * p.quadTickLen, 0, radius, 0, 1.1f, px));
+                if (f.beats == 4) {
+                    paint(g, p.textColor,
+                          .95f * capsuleCov(major, minor, radius - p.quadTickLen, 0, radius, 0, 1.7f, px));
+                    paint(g, p.textColor,
+                          .6f * capsuleCov((ax + ay) * .70710678f, (ax - ay) * .70710678f,
+                                           radius - .92f * p.quadTickLen, 0, radius, 0, 1.1f, px));
+                } else {
+                    float pos = atan2f(x, -y) * (f.beats / 6.28318530718f);
+                    float tick = tickCoverage(d, tickDelta(pos), f.beats, radius - p.quadTickLen,
+                                              radius, 1.7f, px);
+                    paint(g, p.textColor, .95f * tick);
+                }
             }
             if (p.quadHandWidth > 0)
                 paint(g, p.textColor,

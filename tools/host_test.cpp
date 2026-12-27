@@ -5,21 +5,25 @@
 #include <cstdio>
 int calls = 0, reads = 0, mode = 0, added = 0;
 PF_ParamUtilsSuite3 utils{};
+int unitChoice = 0, numerator = 0;
+bool mapped = false;
 int main()
 {
-    static_assert(PF_VERSION(2, 0, 0, PF_Stage_RELEASE, 1) == 1050113, "version");
+    static_assert(PF_VERSION(2, 1, 0, PF_Stage_RELEASE, 1) == 1082881, "version");
     SPBasicSuite sp{};
     sp.AcquireSuite = [](const char *, int32, const void **p) -> SPErr {
         *p = &utils;
         return 0;
     };
     sp.ReleaseSuite = [](const char *, int32) -> SPErr { return 0; };
-    utils.PF_GetKeyframeCount = [](PF_ProgPtr, PF_ParamIndex, PF_KeyIndex *n) -> PF_Err {
+    utils.PF_GetKeyframeCount = [](PF_ProgPtr, PF_ParamIndex id, PF_KeyIndex *n) -> PF_Err {
+        assert(!mapped); // the MIDI path must never scan historical keyframes
         *n = mode == 2 ? -1 : 1;
+        if (id != P_BPM) *n = mode == 5 ? 2 : -1;
         return 0;
     };
-    utils.PF_KeyIndexToTime = [](PF_ProgPtr, PF_ParamIndex, PF_KeyIndex, A_long *t, A_u_long *s) -> PF_Err {
-        *t = 1;
+    utils.PF_KeyIndexToTime = [](PF_ProgPtr, PF_ParamIndex id, PF_KeyIndex k, A_long *t, A_u_long *s) -> PF_Err {
+        *t = id == P_BPM ? 1 : (k ? 6 : 3);
         *s = 2;
         return 0;
     };
@@ -29,6 +33,16 @@ int main()
         if (mode == 3)
             return PF_Err_BAD_CALLBACK_PARAM;
         calls++;
+        if (mode >= 4) {
+            if (id == P_DENOMINATOR) p->u.pd.value = mode == 5 ? (t < 1500 ? 4 : 5) : unitChoice;
+            if (id == P_BEATS) p->u.fs_d.value = mode == 5 ? (t < 1500 ? 3 : t < 3000 ? 6 : 7) : numerator;
+            if (id == P_BPM) p->u.fs_d.value = 120;
+            if (id == P_MIDI_ENABLE) p->u.bd.value = mapped;
+            if (id == P_MIDI_TOTAL) p->u.fs_d.value = 100009.25;
+            if (id == P_MIDI_ORIGIN) p->u.fs_d.value = 100006.125;
+            if (id == P_MIDI_BAR) p->u.fs_d.value = 25001;
+            return 0;
+        }
         if (id == P_BPM)
             p->u.fs_d.value = mode == 1 ? (t < 500 ? 120 : 240) : 120 + t * 0.06;
         return 0;
@@ -51,7 +65,7 @@ int main()
     in.downsample_y = {1, 4};
     PF_OutData out{};
     assert(!ParamsSetup(&in, &out, nullptr, nullptr));
-    assert(added == 62 && out.num_params == 63);
+    assert(added == 69 && out.num_params == 70);
     Parameters p(&in);
     assert(fabs(p.animatedBeats(&out) - 2.5) < 1e-6);
     in.current_time = -1000;
@@ -71,6 +85,37 @@ int main()
     po.delete_pre_render_data_func(po.pre_render_data);
     mode = 3;
     assert(EffectMain(PF_Cmd_SMART_PRE_RENDER, &in, &out, nullptr, nullptr, &pre) == PF_Err_BAD_CALLBACK_PARAM);
+    // One full notated bar at 120 quarter notes per minute.
+    mode = 4;
+    for (unitChoice = 2; unitChoice <= 8; ++unitChoice) {
+        const int d = 1 << (unitChoice - 2);
+        for (numerator = 1; numerator <= 32; ++numerator) {
+            in.time_scale = 64000;
+            in.current_time = 128000 * numerator / d;
+            RenderParams r{};
+            p.timing(r, &out);
+            assert(r.denominator == d && r.beatsPerMeasure == numerator);
+            assert(r.beatPos == numerator && chrono::prepare(r).downbeat);
+        }
+    }
+    // 3/4 -> 6/8 -> 7/8: simultaneous keys must not create extra bars.
+    mode = 5;
+    in.time_scale = 1000;
+    for (int tick : {1499, 1500, 2999, 3000, 3250}) {
+        in.current_time = tick;
+        RenderParams r{};
+        p.timing(r, &out);
+        assert(r.barOffset == tick / 1500);
+        assert(r.totalOffset == (tick < 1500 ? 0 : tick < 3000 ? 3 : 9));
+        assert(std::abs(r.beatPos - (tick % 1500) * (tick < 1500 ? .002 : .004)) < 1e-9);
+    }
+    mode = 4;
+    mapped = true;
+    unitChoice = 5;
+    numerator = 7;
+    RenderParams r{};
+    p.timing(r, &out);
+    assert(r.denominator == 8 && r.beatPos == 3.125 && r.barOffset == 25001 && r.totalOffset == 100006.125);
     assert(calls == reads);
     PF_PixelFloat src[2] = {{1, 2, -.1f, .2f}, {1, .2f, .3f, .4f}}, dst[16] = {};
     PF_EffectWorld source{}, dest{};

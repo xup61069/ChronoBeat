@@ -17,13 +17,16 @@ struct RenderParams
 
     // Time
     float bpmNow;               // BPM at current time
-    double beatPos;              // absolute beat position (already offset)
-    float beatsPerMeasure;      // "beat"
-    float beatLevel;            // "beatlevel"
+    double beatPos;             // notated beats from the current meter's bar origin
+    float beatsPerMeasure;      // numerator
+    float beatLevel;            // legacy short-hand multiplier, relative to 4
+    int denominator;            // 0 = legacy, otherwise 1, 2, 4, 8, 16, 32 or 64
+    double barOffset;           // bars before the current meter's origin
+    double totalOffset;         // notated beats before that origin
     float subSteps;             // substep lines per beat
 
     int reverse;
-    float swing;                // time of eighth-note offbeat, .50 to .75
+    float swing;                // time of the offbeat within one notated beat
 
     // Backdrop
     int   backdropMode;         // 0 off, 1 disc, 2 full frame

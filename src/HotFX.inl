@@ -16,13 +16,15 @@ enum Controls {
     INK,
     BACK,
     AUDIO_AMOUNT,
-    AUDIO_LAYER
+    AUDIO_LAYER,
+    GROUP_METER,
+    UNIT
 };
 static const HotFXParam controls[] = {
     HotFXPopup("Style", "Clock|Sound Sync|Hybrid", 1),
     HotFXFloat("BPM", 128, 1, 999, 40, 220, 2),
     HotFXFloat("Beat Offset", 0, -9999, 9999, -4, 4, 3),
-    HotFXFloat("Beats per Bar", 4, 1, 16),
+    HotFXFloat("Beats per Bar", 4, 1, 32),
     HotFXFloat("Swing", 50, 50, 75, 50, 75, 0, HOTFX_FLOAT_PERCENT),
     HotFXCheckbox("Reverse", 0),
     HotFXPoint("Center", 50, 50),
@@ -35,6 +37,9 @@ static const HotFXParam controls[] = {
     HotFXFloat("Backdrop", 90, 0, 100, 0, 100, 0, HOTFX_FLOAT_PERCENT),
     HotFXFloat("Audio Pulse", 0, 0, 100, 0, 100, 0, HOTFX_FLOAT_PERCENT),
     HotFXLayer("Audio Source"),
+    HotFXGroup("Meter"),
+    HotFXPopup("Beat Unit", "Legacy|1/1|1/2|1/4|1/8|1/16|1/32|1/64", 1),
+    HotFXGroupEnd(),
     HotFXEnd()};
 static const HotFXDesc2 desc = {HOTFX_API_VERSION_4, "ChronoBeat 2", controls};
 HOTFX_EXPORT const HotFXDesc2 *hotfx_describe2() { return &desc; }
@@ -61,7 +66,9 @@ HOTFX_EXPORT int hotfx_render2(const HotFXContext2 *ctx) {
     p.centerX = (v[CENTER].point[0] + ctx->bufferOrigin[0]) * p.pixelToLayer / p.layerW;
     p.centerY = (v[CENTER].point[1] + ctx->bufferOrigin[1]) * p.pixelToLayerY / p.layerH;
     p.bpmNow = v[BPM].f;
-    p.beatPos = ctx->time * (double)p.bpmNow / 60 + v[OFFSET].f;
+    p.denominator = v[UNIT].i >= 2 && v[UNIT].i <= 8 ? 1 << (v[UNIT].i - 2) : 0;
+    const double quarters = ctx->time * (double)p.bpmNow / 60;
+    p.beatPos = quarters * (p.denominator ? p.denominator * .25 : 1) + v[OFFSET].f;
     p.beatsPerMeasure = v[METER].f;
     p.swing = v[SWING].f * .01f;
     p.reverse = v[REVERSE].i;

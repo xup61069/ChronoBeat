@@ -22,6 +22,8 @@
 #include "RenderCore.h"
 #include "gpu/ChronoKernelImage.h"
 
+#include <algorithm>
+#include <vector>
 #include <windows.h>
 #include <math.h>
 #include <new>
@@ -146,6 +148,9 @@ class Parameters
 public:
     explicit Parameters(PF_InData *in) : host(in) {}
 
+    double precise(int id, A_long tick) const {
+        return read(id, tick, [](const PF_ParamDef &p) { return double(p.u.fs_d.value); });
+    }
     float slider(int id) const {
         return read(id, host->current_time, [](const PF_ParamDef &p) { return float(p.u.fs_d.value); });
     }
@@ -166,9 +171,12 @@ public:
     double animatedBeats(PF_OutData *out) const
     {
         const A_long tick = host->current_time;
-        if (!tick) return 0;
-        const A_long start = tick < 0 ? tick : 0;
-        const A_long end = tick < 0 ? 0 : tick;
+        return tick < 0 ? -integrate(out, tick, 0) : integrate(out, 0, tick);
+    }
+
+    double integrate(PF_OutData *out, A_long start, A_long end) const
+    {
+        if (start == end) return 0;
         const double scale = host->time_scale;
         AEFX_SuiteScoper<PF_ParamUtilsSuite3> utils(host, kPFParamUtilsSuite, kPFParamUtilsSuiteVersion3, out);
         PF_KeyIndex count = 0;
@@ -203,7 +211,78 @@ public:
                 total += (b - a) * bpm((A_long)floor((a + b) * 0.5));
             }
         }
-        return total / ((tick < 0 ? -60.0 : 60.0) * scale);
+        return total / (60.0 * scale);
+    }
+
+    int denominator(A_long tick) const {
+        const int choice = read(P_DENOMINATOR, tick, [](const PF_ParamDef &d) { return int(d.u.pd.value); });
+        return choice >= 2 && choice <= 8 ? 1 << (choice - 2) : 0;
+    }
+
+    // Imported positions are linear between MIDI events. The origin and bar
+    // number are held, so scrubbing never integrates the entire file.
+    void timing(RenderParams &p, PF_OutData *out) const {
+        const auto now = host->current_time;
+        p.bpmNow = slider(P_BPM);
+        p.beatsPerMeasure = slider(P_BEATS);
+        p.beatLevel = slider(P_BEATLEVEL);
+        p.denominator = denominator(now);
+        const double offset = precise(P_BEAT_OFFSET, now);
+        if (enabled(P_MIDI_ENABLE)) {
+            if (!p.denominator) p.denominator = 4;
+            p.totalOffset = precise(P_MIDI_ORIGIN, now);
+            p.barOffset = round(precise(P_MIDI_BAR, now));
+            p.beatPos = precise(P_MIDI_TOTAL, now) - p.totalOffset + offset;
+            return;
+        }
+        const bool animated = enabled(P_ANIMATED) != 0;
+        if (!p.denominator || now <= 0) {
+            const double quarters = animated ? animatedBeats(out) : precise(P_BPM, now)*now/(60.0*host->time_scale);
+            p.beatPos = offset + quarters * (p.denominator ? p.denominator * .25 : 1);
+            return;
+        }
+
+        // Manual Hold meter changes start a fresh bar, including partial
+        // measures. Coincident numerator and denominator keys count once.
+        AEFX_SuiteScoper<PF_ParamUtilsSuite3> utils(host, kPFParamUtilsSuite, kPFParamUtilsSuiteVersion3, out);
+        std::vector<A_long> changes;
+        for (int id : {P_BEATS, P_DENOMINATOR}) {
+            PF_KeyIndex count = 0;
+            Check(utils->PF_GetKeyframeCount(host->effect_ref, id, &count));
+            for (PF_KeyIndex i = 0; i < count; ++i) {
+                if (!(i % 128)) Check(PF_ABORT(host));
+                A_long t = 0;
+                A_u_long rate = 0;
+                Check(utils->PF_KeyIndexToTime(host->effect_ref, id, i, &t, &rate));
+                if (!rate) throw PF_Err(PF_Err_BAD_CALLBACK_PARAM);
+                const double tick = round(double(t) * host->time_scale / rate);
+                if (tick > now) break;
+                if (tick > 0) changes.push_back(A_long(tick));
+            }
+        }
+        std::sort(changes.begin(), changes.end());
+        const double qps = precise(P_BPM, now) / (60.0 * host->time_scale);
+        A_long start = 0;
+        auto span = [&](A_long end, int unit) {
+            return (animated ? integrate(out, start, end) : (end-start)*qps) * (unit ? unit*.25 : 1);
+        };
+        if (!changes.empty()) {
+            int unit = denominator(0);
+            double meter = fmax(1.0, round(precise(P_BEATS, 0)));
+            for (A_long t : changes) {
+                if (t == start) continue;
+                const int nextUnit = denominator(t);
+                const double nextMeter = fmax(1.0, round(precise(P_BEATS, t)));
+                if (unit == nextUnit && meter == nextMeter) continue;
+                const double beats = span(t, unit);
+                p.barOffset += ceil(beats / meter - 1e-9);
+                p.totalOffset += beats;
+                start = t;
+                unit = nextUnit;
+                meter = nextMeter;
+            }
+        }
+        p.beatPos = offset + span(now, p.denominator);
     }
 };
 
@@ -246,7 +325,7 @@ static PF_Err ParamsSetup(PF_InData *in_data, PF_OutData *out_data, PF_ParamDef 
     PF_ADD_FLOAT_SLIDERX("BPM", 1.0, 1000.0, 40.0, 300.0, DEF_BPM, 2, PF_ValueDisplayFlag_NONE, 0, P_BPM);
 
     AEFX_CLR_STRUCT(def);
-    PF_ADD_FLOAT_SLIDERX("Beats per Measure", 1.0, 16.0, 1.0, 16.0, DEF_BEATS, 0, PF_ValueDisplayFlag_NONE, 0, P_BEATS);
+    PF_ADD_FLOAT_SLIDERX("Beats per Measure", 1.0, 32.0, 1.0, 32.0, DEF_BEATS, 0, PF_ValueDisplayFlag_NONE, 0, P_BEATS);
 
     AEFX_CLR_STRUCT(def);
     PF_ADD_FLOAT_SLIDERX("Beat Level", 1.0, 16.0, 1.0, 16.0, DEF_BEATLEVEL, 0, PF_ValueDisplayFlag_NONE, 0, P_BEATLEVEL);
@@ -422,6 +501,20 @@ static PF_Err ParamsSetup(PF_InData *in_data, PF_OutData *out_data, PF_ParamDef 
     AEFX_CLR_STRUCT(def);
     PF_ADD_FLOAT_SLIDERX("Swing", 50.0, 75.0, 50.0, 75.0, 50.0, 1, PF_ValueDisplayFlag_PERCENT, 0, P_SWING);
 
+    AEFX_CLR_STRUCT(def);
+    PF_ADD_POPUP("Beat Unit", 8, 1, "Legacy|1|2|4|8|16|32|64", P_DENOMINATOR);
+
+    TOPIC_BEGIN("MIDI Map", P_TOP_MIDI, 1);
+    AEFX_CLR_STRUCT(def);
+    PF_ADD_CHECKBOX("Use MIDI Map", "", FALSE, 0, P_MIDI_ENABLE);
+    AEFX_CLR_STRUCT(def);
+    PF_ADD_FLOAT_SLIDERX("MIDI Total Beats", -1000000, 1000000, 0, 1024, 0, 3, PF_ValueDisplayFlag_NONE, 0, P_MIDI_TOTAL);
+    AEFX_CLR_STRUCT(def);
+    PF_ADD_FLOAT_SLIDERX("MIDI Beat Origin", -1000000, 1000000, 0, 1024, 0, 3, PF_ValueDisplayFlag_NONE, 0, P_MIDI_ORIGIN);
+    AEFX_CLR_STRUCT(def);
+    PF_ADD_FLOAT_SLIDERX("MIDI Bar Index", -1000000, 1000000, 0, 256, 0, 0, PF_ValueDisplayFlag_NONE, 0, P_MIDI_BAR);
+    TOPIC_END(P_END_MIDI);
+
     out_data->num_params = P_NUM_PARAMS;
     return PF_Err_NONE;
 }
@@ -455,12 +548,7 @@ static PF_Err PreRender(PF_InData *in, PF_OutData *out, PF_PreRenderExtra *extra
     p.opacity = param.percent(P_OPACITY);
     p.overSource = param.enabled(P_OVER_SOURCE);
 
-    p.bpmNow = param.slider(P_BPM);
-    p.beatPos = param.slider(P_BEAT_OFFSET);
-    p.beatPos += param.enabled(P_ANIMATED) ? param.animatedBeats(out)
-        : double(p.bpmNow) * in->current_time / (60.0 * in->time_scale);
-    p.beatsPerMeasure = param.slider(P_BEATS);
-    p.beatLevel = param.slider(P_BEATLEVEL);
+    param.timing(p, out);
     p.reverse = param.enabled(P_REVERSE);
     p.swing = param.percent(P_SWING);
 

@@ -1,4 +1,4 @@
-# ChronoBeat 2.0
+# ChronoBeat 2.1
 
 [繁體中文與參數表](../README.md) · Windows x64
 
@@ -6,13 +6,19 @@
 | --- | --- | --- |
 | ![Clock](../previews/v2-clock.png) | ![Sound Sync](../previews/v2-mozuya.png) | ![Hybrid](../previews/v2-hybrid.png) |
 
+[Download the Windows archive](https://github.com/xup61069/ChronoBeat/releases/latest) and extract it.
+
 **Native plug-in** — Back up the previous version outside the plug-in folders. Install one copy of `dist/ChronoBeat.aex` under `Support Files/Plug-ins/ChronoBeat/` and restart AE when ready. Choose **Effect → Generate → ChronoBeat**. The match name and original parameter IDs remain stable. Test on a project copy as ticks, type, counters and HDR compositing have changed. Clock takes priority when both readouts are on. The bundled demo and presets are from v1.
 
 Set BPM, adjust Beat Offset in beats, then enable Animated BPM for tempo ramps. Integration uses eight samples per key interval or up to 8192 midpoint samples for unkeyed and densely keyed curves. Rapid expressions may drift. Reverse mirrors the dial while keeping type readable. Swing places the offbeat at 50–75% of the beat. Sound Sync shows bar progress, current beat and bar / cumulative beat.
 
+**Meter** — Set Beats per Measure to 1–32 and Beat Unit to a denominator from 1 to 64 in powers of two. BPM counts quarter notes. A 6/8 bar at 120 BPM takes 1.5 seconds, with six eighth-note pulses. Use Hold keys starting at time zero for manual meter changes. A new meter starts a new bar. Legacy preserves Beat Level behavior.
+
+**Import MIDI (native only)** — In an open comp use File → Scripts → Run Script File and choose `dist/ChronoBeat MIDI.jsx`. Select a format 0/1 PPQ file, align its start to zero or the playhead and optionally filter note markers by track, channel and pitch. The importer adds a new layer in one undo group. Try [Mixed-Meter.mid](../demo/Mixed-Meter.mid) in an eight-second composition. It changes from 3/4 to 6/8, 7/8 and 5/4 at 0, 1.5, 3 and 4.4 seconds. Use MIDI Map reads the linear total-beat curve and held meter anchors. To drive timing manually, turn it off. The final tempo continues to the end of the composition. Import does not synthesize audio. Limits are 16 MiB, 500,000 note starts, 100,000 meter/tempo events and 5,000 markers. Format 2 and SMPTE timing are unsupported.
+
 **HotFX** — Run `python tools/build_hotfx.py` and send the complete `dist/chronobeat_v2.cpp` to HotFX MCP write_module as chronobeat_v2. Check the result and apply to selected layers. Choose a style, raise Audio Pulse and select Audio Source for RMS-driven scale. Set BPM manually. This parallel CPU edition assumes a fixed tempo.
 
-**Build** — Use MSVC x64, Node.js, CUDA 12.8 and the AE SDK 25.6 Examples folder as AESDK_ROOT. Run `build.cmd all`, then `build.cmd host-test` for SDK mocks and `build.cmd gpu-test` on NVIDIA hardware. The SDK-free `build.cmd standalone` produces `build/render_test.exe` with --test and --bench. The new previews come from this renderer. AE project playback and migration require separate verification.
+**Build** — Use MSVC x64, Node.js, CUDA 12.8 and the AE SDK 25.6 Examples folder as AESDK_ROOT. Run `build.cmd all`, then `build.cmd host-test` for SDK mocks and `build.cmd gpu-test` on NVIDIA hardware. The SDK-free `build.cmd standalone` produces `build/render_test.exe` with --test and --bench. The new previews come from this renderer. Run `python tools/package.py` after building the plug-in to bundle the JSX, HotFX and release archive. AE project playback and migration require separate verification.
 
 ## Credits
 

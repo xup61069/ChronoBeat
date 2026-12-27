@@ -1,4 +1,4 @@
-# ChronoBeat 2.0
+# ChronoBeat 2.1
 
 [English](docs/README.en.md) · Windows x64 · After Effects 原生外掛與 HotFX 模組
 
@@ -12,13 +12,41 @@
 
 ## 選擇與安裝
 
+從 [GitHub Releases](https://github.com/xup61069/ChronoBeat/releases/latest) 下載並解壓縮 Windows 套件。外掛與單檔腳本在套件的 `dist/` 下，GitHub 自動產生的原始碼壓縮檔不含編譯成品。
+
 - **原生版**支援 CUDA、AE 多執行緒 CPU、8／16／32 bpc 與變速 BPM。先備份舊版到外掛目錄之外，將 `dist/ChronoBeat.aex` 放入 AE 的 `Support Files/Plug-ins/ChronoBeat/`，下次啟動後選擇「效果 → 產生（Generate）→ ChronoBeat」。避免同時安裝兩份。要復原時關閉 AE 並換回備份。
 - **HotFX 版**適合直接切換 Style 與調整音量反應。以 HotFX MCP 的 `write_module` 載入完整 `dist/chronobeat_v2.cpp`，名稱用 `chronobeat_v2`，檢查成功後選取圖層並執行 `apply_module`。啟用 Audio Pulse 再選 Audio Source，以 40 ms 音量均方根控制縮放。BPM 仍需手動設定。此版以 CPU 平行算圖，使用當前 BPM 乘時間，變速請選原生版。
 - **舊專案**沿用 `ChronoBeat BPM Clock` 和原有 60 個參數及群組識別碼。新版修正了字形、刻度、負時間、讀數排列和 HDR 合成，成像會有差異。兩組讀數都開啟時只顯示 Clock。建議先用專案副本檢查。HotFX 是獨立效果，無法接手原生版的關鍵影格。
 
+## 匯入 MIDI（原生版）
+
+1. 開啟合成，選「檔案 → 指令碼 → 執行指令碼檔案」，選擇 `dist/ChronoBeat MIDI.jsx`。也可以先把這個單檔複製到 AE 的 `Support Files/Scripts/`，重新啟動後直接從指令碼選單執行。
+2. 選擇 `.mid` 或 `.midi`。預覽長度、拍號和變速次數後，將 MIDI 時間零點對齊合成起點或目前時間。曲首休止會保留。
+3. 可選擇將 Note On 寫成圖層標記，依音軌、通道、音高篩選。例如通道 10、音高 36 可擷取示範檔中的小節重拍。同一時間的音符合併為一個標記，最多 5000 個。
+4. 點「新增節拍圖層」。腳本會新建合成尺寸的透明背景節拍圖層，保留既有圖層，整次匯入可一次復原。超出合成的事件會截掉，提早結束則沿用最後速度與拍號。
+
+試用 [Mixed-Meter.mid](demo/Mixed-Meter.mid) 時請用至少 8 秒的合成。從合成起點匯入後，可核對以下位置。
+
+| 秒 | 拍號 | 四分音符 BPM | 小節 |
+| ---: | ---: | ---: | ---: |
+| 0 | 3/4 | 120 | 1 |
+| 1.5 | 6/8 | 120 | 2 |
+| 3.0 | 7/8 | 150 | 3 |
+| 4.4 | 5/4 | 100 | 4 |
+
+支援 Standard MIDI File 0／1、PPQ 時基，未指定速度或拍號時使用 120 BPM 或 4/4。上限為 16 MiB、50 萬個 Note On、10 萬筆速度與拍號事件。格式 2、SMPTE、自訂四分音符長度及不完整的音軌會顯示錯誤。匯入不會合成聲音，也不會自動從音訊推估速度。
+
+**MIDI Map** 以線性關鍵影格記錄累計拍數，以保留關鍵影格記錄速度、拍號和小節起點。算圖時不需重讀 MIDI。開啟 Use MIDI Map 時，BPM 是讀數，拍點由 MIDI Total Beats 決定。要手動改速度可關閉 Use MIDI Map 並設定 Animated BPM，或直接重新匯入修改後的檔案。
+
+## 拍號與變拍
+
+**Beats per Measure** 填分子（1～32），**Beat Unit** 選分母（1、2、4、8、16、32、64）。例如 6/8 選 6 和 8，HotFX 的分母選項標為 1/8。BPM 以四分音符計算，120 BPM 的 6/8 每小節 1.5 秒，6/4 為 3 秒。6/8 會跑六個八分音符，不會自動合併成兩個附點四分音符。Clock 由第 0 拍開始顯示經過的拍數，Sound Sync 由第 1 拍開始顯示拍號位置。
+
+原生版手動變拍請先在時間零點設定明確的拍號，再用 **Hold** 關鍵影格改分子與分母。拍號改變時從新小節起算，前一小節未滿也算一節。只變速度時會保留小節進度。預設 Legacy 沿用原先的 Beat Level 算法，適合開啟既有專案。
+
 ## 快速上手
 
-先設定 BPM，再用 Beat Offset 對齊第一個重拍。例如 120 BPM 的第一拍落在 0.25 秒，將偏移設為 −0.5 拍。原生版需要變速時請開啟 Animated BPM。一般關鍵影格分段取樣，無關鍵影格或超過 1024 個時使用最多 8192 個中點近似。高速表達式可能有積分誤差。
+先設定 BPM，再用 Beat Offset 對齊第一個重拍。例如 4/4、120 BPM 的第一拍落在 0.25 秒，將偏移設為 −0.5 拍。原生版需要變速時請開啟 Animated BPM。一般關鍵影格分段取樣，無關鍵影格或超過 1024 個時使用最多 8192 個中點近似。高速表達式可能有積分誤差。
 
 原生版預設顯示 Clock。開啟 Quadrant Dial 即可混合，切換至象限讀數時關掉 Clock Readouts 並開啟 Quadrant Readouts。單獨使用 Sound Sync 時再關掉 Guide Ticks、Pulse Ring、Hands 與 Sweep Trail。
 
@@ -32,8 +60,8 @@
 | 參數 | 預設 | 說明 |
 | --- | --- | --- |
 | BPM | 128 | 每分鐘拍數（1～1000，可設關鍵影格） |
-| Beats per Measure | 4 | 每小節拍數（1～16），Beat Level 為 4 時短指針每小節一圈 |
-| Beat Level | 4 | 原 `clk` 的 `beatlevel` 換算係數（1～16） |
+| Beats per Measure | 4 | 每小節拍數（1～32），Beat Level 為 4 時短指針每小節一圈 |
+| Beat Level | 4 | Legacy 模式的短指針換算係數（1～16） |
 | Animated BPM | Off | 開啟後分段積分 BPM，指針依真實拍速累加 |
 | Beat Offset | 0 | 節拍相位偏移（拍） |
 
@@ -116,7 +144,10 @@ build.cmd gpu-test
 build.cmd standalone
 build\render_test.exe --test
 build\render_test.exe --bench
-python tools\build_hotfx.py
+node tools\test_midi.js
+python tools\package.py --jsx-only
+node tools\test_import.js "dist\ChronoBeat MIDI.jsx"
+python tools\package.py
 ```
 
 只跑 standalone 不需要 Adobe SDK 或 CUDA。動過共用標頭請重建核心與外掛。host-test 使用模擬的 AE 回呼。gpu-test 需要 NVIDIA GPU，會比較裁切畫面的每個像素，較大畫面則每軸每隔 7 個像素取樣。可在啟動 AE 前設定 CHRONOBEAT_FORCE_CPU=1 以停用 CUDA。
@@ -127,11 +158,11 @@ Core i7-12700K 單執行緒測試包含每幀準備，預熱後取 5 幀中位�
 
 | 3840 × 2160 | v1 CUDA | v2 CUDA |
 | --- | ---: | ---: |
-| Clock | 8.535 ms | 0.365 ms |
-| Sound Sync | 3.786 ms | 0.350 ms |
-| Hybrid | 3.819 ms | 0.346 ms |
+| Clock | 8.535 ms | 0.371 ms |
+| Sound Sync | 3.786 ms | 0.362 ms |
+| Hybrid | 3.819 ms | 0.358 ms |
 
-Clock 單執行緒 4K 從 7561 ms 降至 215 ms。9 組 CPU／GPU 比對的最大通道誤差為 0.000167。這些測試未涵蓋 AE 實際載入、舊專案或完整輸出。
+Clock 單執行緒 4K 從 7561 ms 降至 248 ms。12 組 CPU／GPU 比對的最大通道誤差為 0.000184。這些測試未涵蓋 AE 實際載入、舊專案或完整輸出。
 
 ## 致謝
 
