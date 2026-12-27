@@ -1,0 +1,66 @@
+// ChronoBeat - shared render parameter block (host + CUDA device).
+#pragma once
+
+struct RenderParams
+{
+    // Canvas mapping
+    float layerW, layerH;       // full-resolution layer size, pixels
+    float originX, originY;     // buffer origin in layer coordinates
+    float pixelToLayer;         // buffer pixel step in layer pixels (downsample)
+    float centerX, centerY;     // normalized 0..1 center in layer
+    float scale;                // user scale (1 = 100%), clock radius 100 on a 250px min-dimension
+    float opacity;              // master opacity 0..1
+    int   overSource;           // 1 = composite over input, 0 = replace
+
+    // Time
+    float bpmNow;               // BPM at current time
+    float beatPos;              // absolute beat position (already offset)
+    float beatsPerMeasure;      // "beat"
+    float beatLevel;            // "beatlevel"
+    float subSteps;             // substep lines per beat
+
+    // Backdrop
+    int   backdropMode;         // 0 off, 1 disc, 2 full frame
+    float backdropRadius;       // design units
+    float backdropOpacity;      // 0..1
+    float baseColor[3];         // straight RGB
+    float contrastColor[3];
+    float accentColor[3];
+    float textColor[3];
+
+    // Clock elements
+    int   showTicks;
+    int   showPulse;
+    int   showHands;
+    int   showTrail;
+    float ringOuter;
+    float ringWidth;
+    float ringFeather;
+    float pulseFadePower;
+    float ringBaseOpacity;
+    float longInner;
+    float longOuter;
+    float longWidth;
+    float shortInner;
+    float shortOuter;
+    float shortWidth;
+    float shortTaper;
+    float trailLength;          // degrees
+    float trailOpacity;         // 0..1
+    float trailFade;            // angular falloff exponent
+
+    // Quadrant dial
+    int   showQuad;
+    float quadRadius;
+    float quadLineWidth;
+    float quadWedgeOpacity;
+    float quadHandWidth;
+    float quadTickLen;
+    float qColors[4][3];        // straight RGB for 4 quadrants
+
+    // Text
+    int   showClockText;
+    int   showQuadText;
+    int   showLabels;
+    int   beatDecimals;
+};

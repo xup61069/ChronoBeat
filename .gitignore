@@ -1,0 +1,36 @@
+# Build outputs
+/build/
+/dist/
+/src/gpu/ChronoKernelImage.h
+
+# Local third-party drop-ins (Adobe SDK, CUDA redistributables, wheels)
+/sdk/
+/third_party/
+/tools/cuda_nvcc_full/
+/tools/cuda_runtime/
+/tools/wheels/
+/tools/*.whl
+/tools/*.zip
+/tools/*.cubin
+/tools/*.fatbin
+
+# Visual Studio
+.vs/
+*.obj
+*.pdb
+*.res
+*.exp
+*.lib
+*.rr
+*.rrc
+*.rc
+*.exe
+*.dll
+
+# Scratch
+/inspect/
+__pycache__/
+*.bmp
+*.tif
+*.tiff
+*.log
